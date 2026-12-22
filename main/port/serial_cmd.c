@@ -30,6 +30,7 @@
 #include "lvgl_tab5.h"
 #include "plat_tab5.h"
 #include "serial_cmd.h"
+#include "usb_audio.h"
 
 static const char *TAG = "serial";
 
@@ -189,9 +190,10 @@ static void status(void)
     static player_status_t st;
     static const char *const names[] = { "stopped", "playing", "paused" };
     player_status(&st);
-    printf("STATUS %s pos=%d dur=%d kbps=%d rate=%d ch=%d codec=%s cur=%d/%d errors=%u scanning=%d title=\"%s\"\n",
+    printf("STATUS %s pos=%d dur=%d kbps=%d rate=%d ch=%d codec=%s cur=%d/%d errors=%u scanning=%d out=%s title=\"%s\"\n",
            names[st.state], st.pos_ms, st.info.duration_ms, st.kbps, st.info.rate, st.info.channels,
-           st.info.codec ? st.info.codec : "-", pl_current() + 1, pl_count(), st.errors, st.scanning, st.title);
+           st.info.codec ? st.info.codec : "-", pl_current() + 1, pl_count(), st.errors, st.scanning,
+           usb_audio_active() ? "usb" : "board", st.title);
     printf("MEM internal=%uK (min %uK) psram=%uK stack-left audio=%u worker=%u ui=%u underruns=%u\n",
            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) >> 10),
            (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) >> 10),

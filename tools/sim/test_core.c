@@ -8,6 +8,7 @@
 #include "decoder.h"
 #include "dsp.h"
 #include "playlist.h"
+#include "resample.h"
 #include "text.h"
 
 static int s_fail;
@@ -242,6 +243,67 @@ static void check_dfx(void)
     dsp_set_dfx(&(dfx_params_t){ 0 });
 }
 
+/* one tone through the converter in uneven pieces; returns the frames made */
+static int convert(int from, int to, double hz, double amp, int16_t *out)
+{
+    static resample_t r;
+    static int16_t in[2 * 48000];
+    int n = 0;
+    resample_free(&r);
+    if (!resample_set(&r, from, to)) {
+        return -1;
+    }
+    for (int i = 0; i < from; i++) {
+        in[2 * i] = (int16_t)lrint(32767 * amp * sin(2 * M_PI * hz * i / from));
+        in[2 * i + 1] = -in[2 * i];
+    }
+    for (int i = 0, k = 1; i < from; k = k % RS_BLOCK + 37 > RS_BLOCK ? 1 : k + 37) {
+        int m = from - i < k ? from - i : k, made = resample_run(&r, in + 2 * i, m, out + 2 * n);
+        if (made > resample_max(&r, m)) {
+            return -1;
+        }
+        i += m;
+        n += made;
+    }
+    return n;
+}
+
+static void check_resample(void)
+{
+    static const int rates[] = { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100 };
+    static int16_t out[2 * 48100];
+    for (int k = 0; k < 9; k++) {
+        int from = k < 8 ? rates[k] : 48000, to = k < 8 ? 48000 : 44100, bad = 0;
+        double worst = 0, off = 0;
+        for (int j = 0; j < 3; j++) {
+            double hz = (int)(from * (double[]){ 0.02, 0.2, 0.38 }[j]);
+            int n = convert(from, to, hz, 0.5, out);
+            bad |= n < to - 200 || n > to + 2;
+            /* what is left of the middle once the tone is taken out */
+            int at = to / 4, len = to / 2;
+            double a = 0, b = 0, e = 0;
+            for (int i = at; i < at + len; i++) {
+                a += out[2 * i] * sin(2 * M_PI * hz * i / to) * 2 / len;
+                b += out[2 * i] * cos(2 * M_PI * hz * i / to) * 2 / len;
+            }
+            for (int i = at; i < at + len; i++) {
+                double d = out[2 * i] - a * sin(2 * M_PI * hz * i / to) - b * cos(2 * M_PI * hz * i / to);
+                e += d * d / len;
+                bad |= abs(out[2 * i] + out[2 * i + 1]) > 1;
+            }
+            double g = DB(sqrt(a * a + b * b) / 32767 / 0.5), s = 10 * log10(e / ((a * a + b * b) / 2));
+            off = fabs(g) > off ? fabs(g) : off;
+            worst = j == 0 || s > worst ? s : worst;
+        }
+        CHECK(!bad && off < 0.1 && worst < -65, "%d -> %d Hz: level within %.2f dB, distortion %.0f dB", from, to, off, worst);
+    }
+    int n = convert(44100, 48000, 997, 1, out), jumps = 0;
+    for (int i = 1; i < n; i++) {
+        jumps += abs(out[2 * i] - out[2 * i - 2]) > 10000;
+    }
+    CHECK(jumps == 0, "full scale: no wrap-around");
+}
+
 static void check_playlist(void)
 {
     char a[64];
@@ -293,6 +355,7 @@ int main(int argc, char **argv)
     check_bad(dir);
     check_eq();
     check_dfx();
+    check_resample();
     check_playlist();
     printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
     return s_fail != 0;

@@ -25,7 +25,7 @@ The folder is read at every start: new files are added to the playlist and delet
 | CURRENT | scrolls to the playing track |
 | FILES, eject | browse the card: tap a file to add and play it, ADD ALL adds the folder; `.m3u` files work too |
 
-The screen goes dark after a minute without a touch and the music goes on; the first touch only wakes it. Plugging in headphones mutes the speaker. Volume, equalizer, DFX, brightness and modes are remembered.
+The screen goes dark after a minute without a touch and the music goes on; the first touch only wakes it. Plugging in headphones mutes the speaker. A USB headset, wireless headset dongle or DAC in the USB-A port takes over the sound until it is unplugged; it must be USB Audio Class 1.0 with 16-bit stereo at 48 or 44.1 kHz. Volume, equalizer, DFX, brightness and modes are remembered.
 
 Not supported: Ogg Vorbis, FLAC, AAC, album art. Titles show Latin, Greek and Cyrillic; other scripts appear as boxes.
 
@@ -56,7 +56,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 ## Code
 
-- `main/core/`: file buffer, decoders, equalizer, enhancer and spectrum, playlist, player threads. Portable; `platform.h` is what it needs.
+- `main/core/`: file buffer, decoders, equalizer, enhancer and spectrum, sample rate conversion, playlist, player threads. Portable; `platform.h` is what it needs.
 - `main/ui/`: the LVGL screen. Portable.
 - `main/port/`, `main/bsp/`: the Tab5. The BSP comes from m5tab_tiny386.
 - `components/`: libogg, opusfile (BSD) and minimp3 (CC0), unmodified. The Opus codec (`78/esp-opus`) and LVGL come from the component registry.

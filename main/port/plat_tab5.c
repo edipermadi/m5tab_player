@@ -2,6 +2,7 @@
 #include "../core/platform.h"
 #include "plat_tab5.h"
 #include "power.h"
+#include "usb_audio.h"
 #include "../bsp/bsp_board.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -50,11 +51,12 @@ void plat_init(esp_lcd_panel_handle_t panel)
     } else {
         ESP_LOGE(TAG, "no sound: %s", esp_err_to_name(err));
     }
+    usb_audio_start();
 }
 
 bool audio_out_set_rate(uint32_t hz)
 {
-    if (hz != s_rate && s_rate) {
+    if (hz != s_rate && s_rate && !usb_audio_active()) {
         /* the switch drops what is still queued: let the last track end first */
         vTaskDelay(pdMS_TO_TICKS(BSP_AUDIO_DMA_FRAMES * 1000 / s_rate) + 1);
     }
@@ -67,39 +69,53 @@ bool audio_out_set_rate(uint32_t hz)
 
 void audio_out_write(const int16_t *stereo, int frames)
 {
-    /* headphones in: speaker off */
+    /* headphones in, or sound over USB: speaker off */
     static uint32_t checked;
-    static bool phones;
+    static bool phones, on_usb, quiet;
     uint32_t now = plat_ms();
-    if (now - checked > 500) {
+    bool usb = usb_audio_active();
+    if (now - checked > 500 || usb != on_usb) {
         checked = now;
+        on_usb = usb;
         bool in = bsp_headphones_in();
         if (in != phones) {
             phones = in;
-            bsp_audio_amp_set(!in);
             ESP_LOGI(TAG, "headphones %s", in ? "in" : "out");
+        }
+        if ((in || usb) != quiet) {
+            quiet = in || usb;
+            bsp_audio_amp_set(!quiet);
         }
     }
     /* a gap between writes longer than what was queued means silence was heard;
        pauses and track changes over 2 s are not counted */
     static int64_t last_us;
     int64_t us = esp_timer_get_time();
-    if (last_us && s_rate && us - last_us > (int64_t)BSP_AUDIO_DMA_FRAMES * 1000000 / s_rate && us - last_us < 2000000) {
+    if (last_us && s_rate && us - last_us > (int64_t)audio_out_latency() * 1000000 / s_rate && us - last_us < 2000000) {
         s_underruns++;
     }
-    esp_err_t err = bsp_audio_write(stereo, frames, 1000);
+    esp_err_t err = ESP_OK;
+    if (usb) {
+        usb_audio_write(stereo, frames, s_rate);
+    } else {
+        err = bsp_audio_write(stereo, frames, 1000);
+    }
     last_us = esp_timer_get_time();
     if (err != ESP_OK) {
         vTaskDelay(1);
     }
 }
 
-int audio_out_latency(void) { return BSP_AUDIO_DMA_FRAMES; }
+int audio_out_latency(void)
+{
+    return usb_audio_active() && s_rate ? usb_audio_latency(s_rate) : BSP_AUDIO_DMA_FRAMES;
+}
 
 void audio_out_volume(int percent)
 {
     s_volume = percent;
     bsp_audio_set_volume(percent);
+    usb_audio_volume(percent);
 }
 
 void plat_brightness(int percent) { bsp_display_brightness_set(percent); }
