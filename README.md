@@ -16,7 +16,7 @@ The folder is read at every start: new files are added to the playlist and delet
 |---|---|
 | Time display | tap: elapsed / remaining |
 | Visualizer | tap: spectrum / oscilloscope |
-| Sun | brightness, seven steps from 1 % (for a dark room) to 100 % |
+| Sun | brightness, nine steps from 1 % (for a dark room) to 100 % |
 | Power symbol | switch off (on USB power the board sleeps; its reset button wakes it) |
 | REPEAT | all, one, off |
 | EQ, DFX | show the equalizer or the enhancer; again hides it, for a longer playlist |

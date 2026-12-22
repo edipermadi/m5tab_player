@@ -6,7 +6,8 @@
 #define BL_TIMER    LEDC_TIMER_1
 #define BL_CHANNEL  LEDC_CHANNEL_1
 #define BL_FREQ_HZ  5000
-#define BL_RES      LEDC_TIMER_10_BIT
+#define BL_RES      LEDC_TIMER_13_BIT       /* the most at this frequency from 80 MHz */
+#define BL_MAX      ((1 << 13) - 1)
 
 void bsp_display_brightness_set(int percent)
 {
@@ -38,6 +39,9 @@ void bsp_display_brightness_set(int percent)
     } else if (percent > 100) {
         percent = 100;
     }
-    ledc_set_duty(LEDC_LOW_SPEED_MODE, BL_CHANNEL, (uint32_t)percent * 1023 / 100);
+    /* below 10 % it falls with the square, for a dark room: 3 % is 0.9 % of
+       the light, 2 % is 0.4 % and 1 % is 0.1 % */
+    int permille = percent < 10 ? percent * percent : percent * 10;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, BL_CHANNEL, (uint32_t)permille * BL_MAX / 1000);
     ledc_update_duty(LEDC_LOW_SPEED_MODE, BL_CHANNEL);
 }

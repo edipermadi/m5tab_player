@@ -105,7 +105,7 @@ esp_err_t bsp_display_new(esp_lcd_panel_handle_t *ret_panel);
 bsp_panel_kind_t bsp_display_panel_kind(void);
 const char *bsp_display_panel_name(void);
 
-/* Backlight brightness 0..100 %. */
+/* Backlight brightness 0..100 %; below 10 % darker than the number says. */
 void bsp_display_brightness_set(int percent);
 
 /* Speaker: I2S0 (TX only, 16-bit stereo) -> ES8388 -> amp. Supported rates:

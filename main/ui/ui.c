@@ -736,7 +736,7 @@ static void on_vis(lv_event_t *e)
 
 static void on_brightness(lv_event_t *e)
 {
-    static const int8_t steps[] = { 1, 3, 10, 25, 45, 70, 100 };    /* the first two for a dark room */
+    static const int8_t steps[] = { 1, 2, 3, 5, 10, 25, 45, 70, 100 };    /* below 10 for a dark room */
     const int n = sizeof(steps) / sizeof(steps[0]);
     int i = 0;
     while (i < n && steps[i] <= s_set.brightness) {
