@@ -10,7 +10,9 @@
  */
 #include "usb_audio.h"
 #include <stdatomic.h>
+#include <stdlib.h>
 #include "../bsp/bsp_board.h"
+#include "../core/hid_keys.h"
 #include "../core/resample.h"
 #include "esp_heap_caps.h"
 #include "esp_intr_alloc.h"
@@ -20,6 +22,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "usb/hid_host.h"
 #include "usb/uac_host.h"
 #include "usb/usb_host.h"
 
@@ -29,11 +32,12 @@ static const char *TAG = "usb_audio";
 #define TASK_PRIO    12                     /* over the decoder: the bus needs data every few ms */
 #define STALL_US     500000
 
-typedef enum { EV_CONNECTED, EV_GONE, EV_VOLUME, EV_STALLED } event_kind_t;
+typedef enum { EV_CONNECTED, EV_GONE, EV_VOLUME, EV_STALLED, EV_BUTTONS } event_kind_t;
 typedef struct {
     event_kind_t kind;
     uint8_t addr, iface;
     uac_host_device_handle_t dev;
+    hid_host_device_handle_t hid;
 } event_t;
 
 static QueueHandle_t s_events;
@@ -45,6 +49,7 @@ static atomic_int s_volume = 60;
 static atomic_bool s_volume_sent;           /* an EV_VOLUME is on its way */
 static _Atomic float s_gain;                /* in software: mute, or no volume control */
 static bool s_has_volume;
+static atomic_int s_keys;                   /* volume presses not yet fetched */
 static int16_t s_db_min, s_db_max;          /* 1/256 dB */
 
 static void post(event_t e)
@@ -65,6 +70,47 @@ static void on_driver(uint8_t addr, uint8_t iface, const uac_host_driver_event_t
 {
     if (event == UAC_HOST_DRIVER_EVENT_TX_CONNECTED) {      /* microphones are left alone */
         post((event_t){ .kind = EV_CONNECTED, .addr = addr, .iface = iface });
+    }
+}
+
+/* The buttons: a separate HID interface. The headset may change its own
+   loudness as well; the player's volume moves along, as a PC's does. */
+static void on_buttons(hid_host_device_handle_t hid, const hid_host_interface_event_t event, void *arg)
+{
+    hid_keys_t *keys = arg;
+    if (event == HID_HOST_INTERFACE_EVENT_INPUT_REPORT) {
+        uint8_t report[64];
+        size_t len = 0;
+        if (hid_host_device_get_raw_input_report_data(hid, report, sizeof(report), &len) == ESP_OK) {
+            s_keys += hid_keys_read(keys, report, len);
+        }
+    } else if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
+        hid_host_device_close(hid);
+        free(keys);
+    }
+}
+
+static void on_hid(hid_host_device_handle_t hid, const hid_host_driver_event_t event, void *arg)
+{
+    if (event == HID_HOST_DRIVER_EVENT_CONNECTED) {
+        post((event_t){ .kind = EV_BUTTONS, .hid = hid });
+    }
+}
+
+static void open_buttons(hid_host_device_handle_t hid)
+{
+    hid_keys_t *keys = calloc(1, sizeof(*keys));
+    const hid_host_device_config_t cfg = { .callback = on_buttons, .callback_arg = keys };
+    if (!keys || hid_host_device_open(hid, &cfg) != ESP_OK) {
+        free(keys);
+        return;
+    }
+    size_t len = 0;
+    const uint8_t *desc = hid_host_get_report_descriptor(hid, &len);
+    /* without volume keys it stays open but is not listened to */
+    if (desc && hid_keys_parse(keys, desc, len)) {
+        esp_err_t err = hid_host_device_start(hid);
+        ESP_LOGI(TAG, "volume keys: %s", esp_err_to_name(err));
     }
 }
 
@@ -205,6 +251,9 @@ static void usb_audio_task(void *arg)
                 apply_volume(s_dev);
             }
             break;
+        case EV_BUTTONS:
+            open_buttons(e.hid);
+            break;
         case EV_STALLED:
             /* after transfer errors the driver only sends again once a write
                succeeds, which a full queue prevents: empty it */
@@ -233,6 +282,19 @@ static void usb_lib_task(void *arg)
             .callback = on_driver,
         };
         err = uac_host_install(&uac);
+    }
+    if (err == ESP_OK) {
+        const hid_host_driver_config_t hid = {
+            .create_background_task = true,
+            .task_priority = 5,
+            .stack_size = 4096,
+            .core_id = 1,
+            .callback = on_hid,
+        };
+        esp_err_t e = hid_host_install(&hid);
+        if (e != ESP_OK) {
+            ESP_LOGW(TAG, "no headset buttons: %s", esp_err_to_name(e));
+        }
     }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "no USB sound: %s", esp_err_to_name(err));
@@ -318,6 +380,8 @@ int usb_audio_latency(int rate)
     int to = s_rate;
     return to ? (int)((int64_t)QUEUE_FRAMES * rate / to) : QUEUE_FRAMES;
 }
+
+int usb_audio_keys(void) { return atomic_exchange(&s_keys, 0); }
 
 void usb_audio_volume(int percent)
 {

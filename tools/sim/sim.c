@@ -71,6 +71,7 @@ void audio_out_write(const int16_t *p, int n)
     SDL_QueueAudio(s_dev, out, n * 4);
 }
 void audio_out_volume(int v) { s_vol = v; }
+int plat_volume_keys(void) { return 0; }
 void plat_brightness(int p) { s_bright = p; }
 void plat_power_off(void) { printf("power off\n"); exit(0); }
 int plat_battery(bool *c) { *c = true; return 87; }

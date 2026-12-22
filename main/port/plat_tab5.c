@@ -118,6 +118,8 @@ void audio_out_volume(int percent)
     usb_audio_volume(percent);
 }
 
+int plat_volume_keys(void) { return usb_audio_keys(); }
+
 void plat_brightness(int percent) { bsp_display_brightness_set(percent); }
 void plat_power_off(void) { power_off_board(s_panel); }
 

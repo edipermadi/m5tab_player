@@ -655,6 +655,8 @@ static void on_seek(lv_event_t *e)
     }
 }
 
+#define VOLUME_STEP 5       /* % for a press of a headset's key */
+
 static void on_volume(lv_event_t *e)
 {
     char t[32];
@@ -663,6 +665,16 @@ static void on_volume(lv_event_t *e)
     snprintf(t, sizeof(t), "VOLUME: %d%%", s_set.volume);
     message(t);
     set_dirty();
+}
+
+/* the volume keys of a USB headset */
+static void volume_keys(void)
+{
+    int steps = plat_volume_keys();
+    if (steps) {
+        lv_slider_set_value(o_vol, s_set.volume + steps * VOLUME_STEP, LV_ANIM_OFF);    /* it clamps */
+        on_volume(NULL);
+    }
 }
 
 static void on_balance(lv_event_t *e)
@@ -1215,6 +1227,7 @@ bool ui_touch_activity(bool down)
 
 static void frame(lv_timer_t *t)
 {
+    volume_keys();
     static uint32_t pl_ver = ~0u, list_ver = ~0u, slow_at;
     static int cur = -2;
     static unsigned errors;

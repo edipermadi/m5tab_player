@@ -12,3 +12,5 @@ void usb_audio_write(const int16_t *stereo, int frames, int rate);
 /* the queue, in frames at rate Hz */
 int usb_audio_latency(int rate);
 void usb_audio_volume(int percent);     /* any thread, does not block */
+/* volume key presses on the device since the last call: up minus down */
+int usb_audio_keys(void);

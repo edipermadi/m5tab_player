@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "decoder.h"
 #include "dsp.h"
+#include "hid_keys.h"
 #include "playlist.h"
 #include "resample.h"
 #include "text.h"
@@ -304,6 +305,54 @@ static void check_resample(void)
     CHECK(jumps == 0, "full scale: no wrap-around");
 }
 
+static void check_hid(void)
+{
+    /* a Logitech G435 dongle's descriptor and reports, as captured */
+    static const uint8_t g435[] = {
+        0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x03, 0x15, 0x00, 0x26, 0x8c, 0x02, 0x19, 0x00, 0x2a,
+        0x8c, 0x02, 0x75, 0x10, 0x95, 0x02, 0x81, 0x00, 0xc0, 0x05, 0x0b, 0x09, 0x01, 0xa1, 0x01, 0x85,
+        0x05, 0x15, 0x00, 0x26, 0xbf, 0x00, 0x19, 0x00, 0x2a, 0xbf, 0x00, 0x95, 0x02, 0x81, 0x00, 0xc0,
+        0x06, 0xc0, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x06, 0xc1, 0xff, 0x85, 0x06, 0x15, 0x00, 0x26, 0xff,
+        0x00, 0x09, 0xf0, 0x75, 0x08, 0x95, 0x07, 0x81, 0x02, 0x09, 0xf1, 0x75, 0x08, 0x96, 0x02, 0x02,
+        0x91, 0x02, 0x09, 0xf2, 0x75, 0x08, 0x95, 0x3f, 0xb1, 0x02, 0xc0, 0x06, 0xc3, 0xff, 0x09, 0x01,
+        0xa1, 0x01, 0x06, 0xc4, 0xff, 0x85, 0x34, 0x15, 0x00, 0x26, 0xff, 0x00, 0x09, 0xf3, 0x75, 0x08,
+        0x95, 0x14, 0x81, 0x02, 0x09, 0xf4, 0x75, 0x08, 0x95, 0x02, 0x91, 0x00, 0xc0,
+    };
+    static const uint8_t up[] = { 3, 0xe9, 0, 0, 0 }, down[] = { 3, 0xea, 0, 0, 0 }, none[] = { 3, 0, 0, 0, 0 };
+    static const uint8_t play[] = { 3, 0xcd, 0, 0, 0 }, phone[] = { 5, 0xe9, 0, 0, 0 };
+    hid_keys_t k;
+    CHECK(sizeof(g435) == 125 && hid_keys_parse(&k, g435, sizeof(g435)) && k.n == 1, "G435: finds the volume keys");
+    int a = hid_keys_read(&k, up, 5), b = hid_keys_read(&k, up, 5), c = hid_keys_read(&k, none, 5);
+    int d = hid_keys_read(&k, down, 5), e = hid_keys_read(&k, none, 5), f = hid_keys_read(&k, up, 5);
+    CHECK(a == 1 && b == 0 && c == 0 && d == -1 && e == 0 && f == 1, "  one step a press");
+    hid_keys_read(&k, none, 5);
+    CHECK(!hid_keys_read(&k, play, 5) && !hid_keys_read(&k, phone, 5) && !hid_keys_read(&k, up, 1) && !hid_keys_read(&k, up, 0),
+          "  other keys, other reports and short ones do nothing");
+    /* a bit for each key, no report numbers: play, volume up, volume down, 5 spare */
+    static const uint8_t bitmap[] = {
+        0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x15, 0x00, 0x25, 0x01, 0x09, 0xcd, 0x09, 0xe9, 0x09, 0xea,
+        0x75, 0x01, 0x95, 0x03, 0x81, 0x02, 0x95, 0x05, 0x81, 0x01, 0xc0,
+    };
+    static const uint8_t bits[] = { 1, 2, 4, 0 };
+    bool ok = hid_keys_parse(&k, bitmap, sizeof(bitmap));
+    CHECK(ok && hid_keys_read(&k, &bits[0], 1) == 0 && hid_keys_read(&k, &bits[1], 1) == 1 &&
+          hid_keys_read(&k, &bits[2], 1) == -1 && hid_keys_read(&k, &bits[3], 1) == 0, "keys as single bits");
+    static const uint8_t mouse[] = { 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02, 0xc0 };
+    CHECK(!hid_keys_parse(&k, mouse, sizeof(mouse)), "a mouse has none");
+    /* damaged descriptors: the sanitizers watch */
+    uint8_t bad[125];
+    srand(1);
+    for (int i = 0; i < 20000; i++) {
+        memcpy(bad, g435, sizeof(bad));
+        for (int j = 0; j < 6; j++) {
+            bad[rand() % 125] = rand();
+        }
+        hid_keys_parse(&k, bad, rand() % 126);
+        hid_keys_read(&k, bad, rand() % 64);
+    }
+    CHECK(true, "20000 damaged descriptors survived");
+}
+
 static void check_playlist(void)
 {
     char a[64];
@@ -356,6 +405,7 @@ int main(int argc, char **argv)
     check_eq();
     check_dfx();
     check_resample();
+    check_hid();
     check_playlist();
     printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
     return s_fail != 0;

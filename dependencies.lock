@@ -36,6 +36,30 @@ dependencies:
     - esp32h4
     - linux
     version: 1.4.0
+  espressif/usb_host_hid:
+    component_hash: a6c5366f9b6d80b0d5f56d085d62941464512e0968b96c5877e76a80fcc23f13
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    - name: espressif/usb
+      registry_url: https://components.espressif.com
+      require: public
+      rules:
+      - if: idf_version >=6.0
+      - if: target not in ["linux"]
+      version: ^1.0.0
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32h4
+    - esp32s31
+    - linux
+    version: 1.2.0
   espressif/usb_host_uac:
     component_hash: ee6aded5deb8f74427331b7d78560c0f995715ced33d6e411b9b1af7662f05b3
     dependencies:
@@ -78,9 +102,10 @@ dependencies:
 direct_dependencies:
 - 78/esp-opus
 - espressif/usb
+- espressif/usb_host_hid
 - espressif/usb_host_uac
 - idf
 - lvgl/lvgl
-manifest_hash: b013b3c120837a5cd8557dac927024a3a4037cff44cab0bb7390073158551bb1
+manifest_hash: 0ec1fa397939d0f6c2cc4b90289465dfd603486a13f3d6d92995ef5c9341f612
 target: esp32p4
 version: 3.0.0
