@@ -15,6 +15,8 @@ bool plat_thread(void (*fn)(void *), void *arg, const char *name, thread_kind_t 
 bool audio_out_set_rate(uint32_t hz);
 void audio_out_write(const int16_t *stereo, int frames);
 void audio_out_volume(int percent);
+/* the sound goes to a USB device */
+bool audio_out_usb(void);
 /* presses of a headset's volume keys since the last call: up minus down */
 int plat_volume_keys(void);
 /* and of its play/pause key */

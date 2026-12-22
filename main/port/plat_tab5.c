@@ -118,6 +118,7 @@ void audio_out_volume(int percent)
     usb_audio_volume(percent);
 }
 
+bool audio_out_usb(void) { return usb_audio_active(); }
 int plat_volume_keys(void) { return usb_audio_keys(); }
 int plat_play_key(void) { return usb_audio_play_key(); }
 int plat_track_keys(void) { return usb_audio_track_keys(); }

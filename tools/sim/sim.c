@@ -71,6 +71,7 @@ void audio_out_write(const int16_t *p, int n)
     SDL_QueueAudio(s_dev, out, n * 4);
 }
 void audio_out_volume(int v) { s_vol = v; }
+bool audio_out_usb(void) { return getenv("SIM_USB") != NULL; }
 int plat_volume_keys(void) { return 0; }
 int plat_play_key(void) { return 0; }
 int plat_track_keys(void) { return 0; }

@@ -70,7 +70,7 @@ static const char *s_root;
 static bool s_remaining;                /* time display counts down */
 
 static lv_obj_t *o_scr, *o_main, *o_eq, *o_dfx, *o_pl;
-static lv_obj_t *o_time, *o_title, *o_kbps, *o_khz, *o_stereo, *o_vis, *o_seek, *o_batt;
+static lv_obj_t *o_time, *o_title, *o_kbps, *o_khz, *o_stereo, *o_vis, *o_seek, *o_batt, *o_usb;
 static lv_obj_t *o_eq_led, *o_graph, *o_shuf, *o_rep, *o_eqbtn, *o_filesbtn;
 static lv_obj_t *o_vol, *o_bal, *o_scroll, *o_rows, *o_pl_info, *o_b1, *o_b2, *o_b3;
 static lv_obj_t *o_menu;
@@ -736,12 +736,13 @@ static void on_vis(lv_event_t *e)
 
 static void on_brightness(lv_event_t *e)
 {
-    static const int8_t steps[] = { 10, 25, 45, 70, 100 };
+    static const int8_t steps[] = { 1, 3, 10, 25, 45, 70, 100 };    /* the first two for a dark room */
+    const int n = sizeof(steps) / sizeof(steps[0]);
     int i = 0;
-    while (i < 5 && steps[i] <= s_set.brightness) {
+    while (i < n && steps[i] <= s_set.brightness) {
         i++;
     }
-    s_set.brightness = steps[i % 5];
+    s_set.brightness = steps[i % n];
     plat_brightness(s_set.brightness);
     char t[32];
     snprintf(t, sizeof(t), "BRIGHTNESS: %d%%", s_set.brightness);
@@ -1318,6 +1319,7 @@ static void frame(lv_timer_t *t)
     set_text(o_khz, s);
     snprintf(s, sizeof(s), open ? "%s %s" : "", s_st.info.codec, s_st.info.channels == 1 ? "MONO" : "STEREO");
     set_text(o_stereo, s);
+    set_text(o_usb, audio_out_usb() ? "USB" : "");
     /* title */
     if (s_st.errors != errors) {
         errors = s_st.errors;
@@ -1397,6 +1399,8 @@ static void build_main(void)
     lv_obj_set_style_text_align(o_khz, LV_TEXT_ALIGN_RIGHT, 0);
     label(o_main, &font_small, C_WHITE, 504, y + 10, "kHz");
     o_stereo = label(o_main, &font_small, C_LED, 548, y + 10, "");
+    o_usb = label(o_main, &font_small, C_GOLD, 0, 0, "");
+    lv_obj_align(o_usb, LV_ALIGN_TOP_RIGHT, -12, y + 10);
     o_batt = label(o_main, &font_small, C_GOLD, 0, 0, "");
     lv_obj_align(o_batt, LV_ALIGN_TOP_RIGHT, -78, 16);
 
