@@ -53,3 +53,11 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# ESP-IDF
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+tools/sim/build/
+__pycache__/

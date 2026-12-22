@@ -1,0 +1,205 @@
+/* test_core DIR: checks the decoders, playlist and equalizer against files
+ * made by make_test_files.sh (440 Hz left / 880 Hz right test tones). */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "decoder.h"
+#include "dsp.h"
+#include "playlist.h"
+#include "text.h"
+
+static int s_fail;
+#define CHECK(c, ...) do { bool ok_ = (c); s_fail += !ok_; printf("%s  ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); } while (0)
+
+/* strength of a tone in one channel, 1 = full scale */
+static double tone(const int16_t *p, int n, int ch, double hz, double rate)
+{
+    double a = 0, b = 0;
+    for (int i = 0; i < n; i++) {
+        a += p[2 * i + ch] * cos(2 * M_PI * hz * i / rate);
+        b += p[2 * i + ch] * sin(2 * M_PI * hz * i / rate);
+    }
+    return 2 * sqrt(a * a + b * b) / n / 32768;
+}
+
+static void check_file(const char *dir, const char *name, int rate, int ch, double secs, bool gapless, const char *title)
+{
+    char path[600];
+    static int16_t pcm[2 * 5760], big[2 * 48000];
+    track_info_t in;
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    decoder_t *d = decoder_open(path, 32768, &in);
+    CHECK(d, "%s opens", name);
+    if (!d) {
+        return;
+    }
+    CHECK(in.rate == rate && in.channels == ch, "  %d Hz, %d ch", in.rate, in.channels);
+    CHECK(fabs(in.duration_ms - secs * 1000) < (gapless ? 5 : 150), "  duration %d ms", in.duration_ms);
+    CHECK(strcmp(in.title, title) == 0, "  title \"%s\"", in.title);
+    long total = 0;
+    int n, have = 0;
+    while ((n = decoder_read(d, pcm, 2880)) > 0) {
+        for (int i = 0; i < n; i++) {
+            if (total + i >= rate / 2 && have < rate / 2) {
+                memcpy(&big[2 * have++], &pcm[2 * i], 4);
+            }
+        }
+        total += n;
+    }
+    CHECK(n == 0 && fabs((double)total / rate - secs) < (gapless ? 0.002 : 0.1), "  decoded %.3f s", (double)total / rate);
+    double l = tone(big, have, 0, 440, rate), r = tone(big, have, 1, ch == 1 ? 440 : 880, rate);
+    double x = tone(big, have, 0, 880, rate);
+    CHECK(l > 0.4 && l < 0.6 && r > 0.4 && r < 0.6 && x < 0.02, "  tones L %.2f R %.2f, crosstalk %.3f", l, r, x);
+    int at = (int)(secs * 600);
+    CHECK(decoder_seek(d, at) && decoder_read(d, pcm, 2880) > 0 && abs(decoder_pos_ms(d) - at) < 120, "  seek to %d -> %d ms", at, decoder_pos_ms(d));
+    total = 0;
+    while ((n = decoder_read(d, pcm, 2880)) > 0) {
+        total += n;
+    }
+    CHECK(fabs((double)total / rate - secs * 0.4) < 0.4, "  %.2f s left after it (%.2f expected)", (double)total / rate, secs * 0.4);
+    CHECK(decoder_seek(d, 0) && decoder_read(d, pcm, 2880) > 0, "  rewinds after the end");
+    CHECK(decoder_seek(d, 99999999) && decoder_read(d, pcm, 2880) >= 0, "  seek past the end is safe");
+    decoder_close(d);
+}
+
+static void check_bad(const char *dir)
+{
+    /* cut and scrambled copies must neither crash nor hang */
+    static const char *const src[] = { "cbr.mp3", "vbr.mp3", "stereo.opus" };
+    static uint8_t buf[400000];
+    static int16_t pcm[2 * 5760];
+    char path[600], tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s/scrambled.tmp", dir);
+    int opened = 0;
+    for (int k = 0; k < 60; k++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, src[k % 3]);
+        FILE *f = fopen(path, "rb");
+        int n = f ? (int)fread(buf, 1, sizeof(buf), f) : 0;
+        if (f) {
+            fclose(f);
+        }
+        srand(k);
+        if (n > 0) {
+            for (int i = 0; i < 40; i++) {
+                buf[rand() % (i < 10 ? (n < 600 ? n : 600) : n)] = rand();
+            }
+            n = k % 2 ? n : 1 + rand() % n;
+        }
+        f = fopen(tmp, "wb");
+        fwrite(buf, 1, n, f);
+        fclose(f);
+        track_info_t in;
+        decoder_t *d = decoder_open(tmp, 4096, &in);
+        if (d) {
+            opened++;
+            for (int i = 0; i < 2000 && decoder_read(d, pcm, 2880) > 0; i++) {
+            }
+            decoder_seek(d, in.duration_ms / 2);
+            decoder_read(d, pcm, 2880);
+            decoder_close(d);
+        }
+    }
+    unlink(tmp);
+    CHECK(true, "60 damaged files survived (%d still opened)", opened);
+    snprintf(path, sizeof(path), "%s/not-audio.mp3", dir);
+    CHECK(!decoder_open(path, 4096, NULL), "a text file named .mp3 is refused");
+}
+
+static void check_eq(void)
+{
+    static int16_t p[2 * 48000];
+    static const struct { int band, db; double hz; } t[] = { { 4, 12, 1000 }, { 4, -12, 1000 }, { 0, 12, 60 }, { 6, 6, 6000 } };
+    for (int k = 0; k < 4; k++) {
+        dsp_params_t e = { .on = true };
+        e.band[t[k].band] = t[k].db;
+        dsp_set(&e);
+        for (int i = 0; i < 48000; i++) {
+            p[2 * i] = p[2 * i + 1] = (int16_t)(3000 * sin(2 * M_PI * t[k].hz * i / 48000));
+        }
+        dsp_process(p, 48000, 48000);
+        double got = 20 * log10(tone(p + 48000, 24000, 0, t[k].hz, 48000) * 32768 / 3000);
+        CHECK(fabs(got - t[k].db) < 0.3 && fabs(dsp_curve_db(&e, t[k].hz) - t[k].db) < 0.3, "EQ %.0f Hz %+d dB: measured %+.2f", t[k].hz, t[k].db, got);
+    }
+    dsp_params_t e = { .on = true, .preamp = 12 };
+    dsp_set(&e);
+    int max = 0;
+    for (int i = 0; i < 48000; i++) {
+        p[2 * i] = p[2 * i + 1] = (int16_t)(32000 * sin(2 * M_PI * 440 * i / 48000));
+    }
+    dsp_process(p, 48000, 48000);
+    for (int i = 0; i < 96000; i++) {
+        max = abs(p[i]) > max ? abs(p[i]) : max;
+    }
+    CHECK(max > 30000 && max <= 32767, "+12 dB on a loud tone is limited (peak %d)", max);
+    e = (dsp_params_t){ .balance = -100 };
+    dsp_set(&e);
+    dsp_process(p, 1000, 48000);
+    CHECK(p[2 * 500 + 1] == 0 && p[2 * 520] != 0, "balance full left silences the right");
+    float in[SPEC_N], bars[24];
+    for (int i = 0; i < SPEC_N; i++) {
+        in[i] = 0.5f * sinf(2 * M_PI * 1000 * i / 48000);
+    }
+    dsp_spectrum(in, 48000, bars, 24);
+    int best = 0;
+    for (int i = 1; i < 24; i++) {
+        best = bars[i] > bars[best] ? i : best;
+    }
+    CHECK(best == 12, "1 kHz lights bar %d of 24", best);
+}
+
+static void check_playlist(void)
+{
+    char a[64];
+    for (int i = 0; i < 10; i++) {
+        snprintf(a, sizeof(a), "/sd/Music/%d.mp3", i);
+        pl_add(a, NULL, 1000);
+    }
+    pl_set_current(8);
+    CHECK(pl_step(1, false, false) == 9 && pl_step(1, false, false) == -1, "stops at the end");
+    CHECK(pl_step(1, false, true) == 0, "or goes round");
+    pl_set_current(5);
+    pl_remove(5);
+    CHECK(pl_step(1, false, false) == 5 && pl_count() == 9, "removing the current track: next is the one after");
+    int seen[10] = {0}, dup = 0;
+    pl_clear();
+    for (int i = 0; i < 10; i++) {
+        snprintf(a, sizeof(a), "/sd/Music/%d.mp3", i);
+        pl_add(a, NULL, 1000);
+    }
+    int order[10];
+    for (int i = 0; i < 10; i++) {
+        order[i] = pl_step(1, true, false);
+        dup += order[i] < 0 || seen[order[i]]++;
+    }
+    CHECK(dup == 0 && pl_step(1, true, false) == -1, "shuffle plays each once, then ends");
+    CHECK(pl_step(-1, true, false) == order[8] && pl_step(-1, true, false) == order[7], "shuffle goes back the way it came");
+    CHECK(pl_save_m3u("/tmp/tabamp-test.m3u8") && (pl_clear(), pl_load_m3u("/tmp/tabamp-test.m3u8")) && pl_count() == 10 && pl_total_ms() == 10000, "saved and loaded");
+    unlink("/tmp/tabamp-test.m3u8");
+    pl_add("/sd/Other/x.mp3", NULL, 1);
+    pl_scan_begin();
+    pl_scan_found("/sd/music/3.MP3");
+    pl_scan_found("/sd/Music/new.mp3");
+    pl_scan_end("/sd/Music");
+    CHECK(pl_count() == 3, "rescan: kept 1, added 1, dropped 9, left other folders alone (%d)", pl_count());
+    char t[8];
+    text_copy(t, sizeof(t), "abcde\xC3\xA9\xC3\xA9");
+    CHECK(strcmp(t, "abcde\xC3\xA9") == 0, "text is cut between characters");
+}
+
+int main(int argc, char **argv)
+{
+    const char *dir = argc > 1 ? argv[1] : ".";
+    check_file(dir, "cbr.mp3", 44100, 2, 10, true, "Constant");
+    check_file(dir, "vbr.mp3", 44100, 2, 10, true, "Vari\xC3\xA1vel \xD0\x9C\xD0\xB8\xD1\x80");
+    check_file(dir, "noxing.mp3", 48000, 2, 10, false, "");
+    check_file(dir, "mono22.mp3", 22050, 1, 10, true, "Mono");
+    check_file(dir, "stereo.opus", 48000, 2, 10, true, "Opus Test");
+    check_file(dir, "mono.opus", 48000, 1, 10, true, "Opus Mono");
+    check_bad(dir);
+    check_eq();
+    check_playlist();
+    printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
+    return s_fail != 0;
+}

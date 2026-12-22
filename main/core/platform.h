@@ -1,0 +1,27 @@
+/* What the player and the UI need from the machine they run on. Implemented by
+ * port/ on the Tab5 and by tools/sim/ on a PC. */
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+uint32_t plat_ms(void);
+void plat_sleep_ms(int ms);
+
+typedef enum { THREAD_AUDIO, THREAD_WORKER } thread_kind_t;
+bool plat_thread(void (*fn)(void *), void *arg, const char *name, thread_kind_t kind);
+
+/* 16-bit stereo output. write blocks until there is room. */
+bool audio_out_set_rate(uint32_t hz);
+void audio_out_write(const int16_t *stereo, int frames);
+void audio_out_volume(int percent);
+/* frames written but not yet heard */
+int audio_out_latency(void);
+
+void plat_brightness(int percent);          /* 0 = off */
+void plat_power_off(void);
+/* percent 0..100, or -1 without a battery */
+int plat_battery(bool *charging);
+
+bool plat_settings_load(void *blob, size_t len);
+void plat_settings_save(const void *blob, size_t len);

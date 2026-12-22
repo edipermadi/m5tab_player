@@ -1,0 +1,38 @@
+# The player on a PC: main/core and main/ui with SDL2 sound, for testing.
+# Needs SDL2, libopus, and managed_components/ (idf.py reconfigure fetches it).
+cmake_minimum_required(VERSION 3.16)
+project(tabamp_sim C)
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+set(CMAKE_C_STANDARD 11)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+pkg_check_modules(OPUS REQUIRED IMPORTED_TARGET opus)
+file(GLOB_RECURSE LVGL_SRC ${ROOT}/managed_components/lvgl__lvgl/src/*.c)
+add_library(lvgl STATIC ${LVGL_SRC})
+target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
+target_include_directories(lvgl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${ROOT}/managed_components/lvgl__lvgl)
+file(GLOB CORE ${ROOT}/main/core/*.c)
+add_library(core STATIC ${CORE}
+    ${ROOT}/components/ogg/src/bitwise.c ${ROOT}/components/ogg/src/framing.c
+    ${ROOT}/components/opusfile/src/info.c ${ROOT}/components/opusfile/src/internal.c
+    ${ROOT}/components/opusfile/src/opusfile.c ${ROOT}/components/opusfile/src/stream.c)
+target_compile_definitions(core PRIVATE OP_FIXED_POINT _GNU_SOURCE)
+target_include_directories(core PUBLIC ${ROOT}/components/ogg/include ${ROOT}/components/opusfile/include
+    ${ROOT}/components/minimp3 ${ROOT}/main/core)
+target_link_libraries(core PUBLIC PkgConfig::OPUS m pthread)
+option(SANITIZE "address and undefined-behaviour checks" ON)
+if(SANITIZE)
+    target_compile_options(core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(core PUBLIC -fsanitize=address,undefined)
+endif()
+add_executable(sim sim.c ${ROOT}/main/ui/ui.c ${ROOT}/main/ui/font_text.c ${ROOT}/main/ui/font_small.c)
+target_compile_definitions(sim PRIVATE _GNU_SOURCE)
+target_link_libraries(sim PRIVATE core lvgl PkgConfig::SDL2)
+target_compile_options(sim PRIVATE -Wall)
+target_compile_options(core PRIVATE -Wall)
+add_executable(test_core test_core.c)
+target_compile_definitions(test_core PRIVATE _GNU_SOURCE)
+target_link_libraries(test_core PRIVATE core)
