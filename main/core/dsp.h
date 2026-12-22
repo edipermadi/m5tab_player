@@ -1,7 +1,8 @@
-/* 10-band equalizer, balance, and the sample tap behind the visualizer. */
+/* 10-band equalizer, enhancer (dfx.h), balance, and the sample tap behind the visualizer. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "dfx.h"
 
 #define EQ_BANDS 10
 #define EQ_MAX_DB 12
@@ -16,6 +17,7 @@ typedef struct {
 } dsp_params_t;
 
 void dsp_set(const dsp_params_t *p);                    /* any thread */
+void dsp_set_dfx(const dfx_params_t *p);                /* any thread */
 void dsp_process(int16_t *stereo, int frames, int rate);/* audio thread; also feeds the tap */
 void dsp_tap_clear(void);
 /* gain of the current curve at a frequency, dB (for the EQ graph) */

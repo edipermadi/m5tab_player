@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
-        "core/bio.c" "core/text.c" "core/decoder.c" "core/dsp.c" "core/playlist.c" "core/player.c"
+        "core/bio.c" "core/text.c" "core/decoder.c" "core/dsp.c" "core/dfx.c" "core/playlist.c" "core/player.c"
         "ui/ui.c" "ui/font_text.c" "ui/font_small.c"
         "port/plat_tab5.c" "port/lvgl_tab5.c" "port/serial_cmd.c" "port/storage.c" "port/power.c"
         "bsp/bsp_power.c" "bsp/bsp_touch.c" "bsp/bsp_display_tab5.c" "bsp/bsp_backlight.c"

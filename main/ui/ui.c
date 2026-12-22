@@ -48,12 +48,19 @@ typedef struct {
     uint32_t magic;
     dsp_params_t eq;
     int8_t volume, brightness;
-    uint8_t shuffle, repeat, show_eq, scope;
+    uint8_t shuffle, repeat;
+    uint8_t panel;              /* panel_t */
+    uint8_t scope;
+    /* added later: older saves end here */
+    dfx_params_t dfx;
 } settings_t;
+typedef enum { PANEL_NONE, PANEL_EQ, PANEL_DFX } panel_t;
+typedef struct { uint32_t magic; dsp_params_t eq; int8_t b[2]; uint8_t c[4]; } settings_v1_t;
 #define SET_MAGIC 0x54414D33
 
 static settings_t s_set = {
-    .magic = SET_MAGIC, .volume = 60, .brightness = 70, .repeat = REPEAT_ALL, .show_eq = 1,
+    .magic = SET_MAGIC, .volume = 60, .brightness = 70, .repeat = REPEAT_ALL, .panel = PANEL_EQ,
+    .dfx = { .amount = { 5, 2, 4, 5, 5 } },
 };
 static bool s_set_dirty;
 static uint32_t s_set_at;
@@ -62,12 +69,13 @@ static player_status_t s_st;
 static const char *s_root;
 static bool s_remaining;                /* time display counts down */
 
-static lv_obj_t *o_scr, *o_main, *o_eq, *o_pl;
+static lv_obj_t *o_scr, *o_main, *o_eq, *o_dfx, *o_pl;
 static lv_obj_t *o_time, *o_title, *o_kbps, *o_khz, *o_stereo, *o_vis, *o_seek, *o_batt;
 static lv_obj_t *o_eq_led, *o_graph, *o_shuf, *o_rep, *o_eqbtn, *o_filesbtn;
 static lv_obj_t *o_vol, *o_bal, *o_scroll, *o_rows, *o_pl_info, *o_b1, *o_b2, *o_b3;
 static lv_obj_t *o_menu;
 static lv_obj_t *o_band[EQ_BANDS + 1];  /* 0 = preamp */
+static lv_obj_t *o_dfx_led, *o_dfxbtn, *o_fx[DFX_COUNT];
 
 static uint32_t s_msg_until;            /* the title shows a message until then */
 
@@ -162,7 +170,7 @@ static void window_draw(lv_event_t *e)
     bevel(l, &a, C_BODY, C_LIGHT, C_DARK, 3);
     /* title bar: gold rules either side of the name */
     int y = a.y1 + TITLE_H / 2, cx = (a.x1 + a.x2) / 2;
-    int side = o == o_main ? 150 : o == o_eq ? 116 : 20;
+    int side = o == o_main ? 150 : o == o_pl ? 20 : 116;
     if (o == o_pl && s_browse) {
         name = "FILES ON CARD";
     }
@@ -835,6 +843,65 @@ static void on_presets(lv_event_t *e)
     menu_open("Equalizer preset", it, NPRESETS);
 }
 
+/* ------------------------------------------------------------------- DFX */
+static const char *const fx_names[DFX_COUNT] = { "FIDELITY", "AMBIENCE", "3D SURROUND", "DYN. BOOST", "HYPERBASS" };
+
+static void dfx_apply(void)
+{
+    dsp_set_dfx(&s_set.dfx);
+    button_lamp(o_dfx_led, s_set.dfx.on);
+    set_dirty();
+}
+
+static void on_dfx_on(lv_event_t *e)
+{
+    s_set.dfx.on = !s_set.dfx.on;
+    message(s_set.dfx.on ? "DFX: ON" : "DFX: OFF");
+    dfx_apply();
+}
+
+static void on_fx(lv_event_t *e)
+{
+    int i = (int)(uintptr_t)lv_event_get_user_data(e);
+    char t[48];
+    s_set.dfx.amount[i] = lv_slider_get_value(o_fx[i]);
+    snprintf(t, sizeof(t), "DFX: %s: %d", fx_names[i], s_set.dfx.amount[i]);
+    message(t);
+    dfx_apply();
+}
+
+static const struct { const char *name; int8_t amount[DFX_COUNT]; } fx_presets[] = {
+    { "DEFAULT",      { 5, 2, 4, 5, 5 } },
+    { "HEADPHONES",   { 4, 4, 5, 3, 4 } },
+    { "TAB5 SPEAKER", { 4, 1, 6, 8, 8 } },
+    { "LIVE",         { 5, 7, 7, 4, 4 } },
+    { "SPEECH",       { 6, 0, 0, 8, 0 } },
+    { "PARTY",        { 6, 3, 6, 9, 9 } },
+};
+#define NFXPRESETS (int)(sizeof(fx_presets) / sizeof(fx_presets[0]))
+
+static void on_fx_preset_pick(lv_event_t *e)
+{
+    int k = (int)(uintptr_t)lv_event_get_user_data(e);
+    menu_close();
+    s_set.dfx.on = true;
+    memcpy(s_set.dfx.amount, fx_presets[k].amount, sizeof(s_set.dfx.amount));
+    for (int i = 0; i < DFX_COUNT; i++) {
+        lv_slider_set_value(o_fx[i], s_set.dfx.amount[i], LV_ANIM_OFF);
+    }
+    lv_obj_invalidate(o_dfx);
+    dfx_apply();
+}
+
+static void on_fx_presets(lv_event_t *e)
+{
+    item_t it[NFXPRESETS];
+    for (int i = 0; i < NFXPRESETS; i++) {
+        it[i] = (item_t){ fx_presets[i].name, on_fx_preset_pick, (void *)(uintptr_t)i };
+    }
+    menu_open("DFX preset", it, NFXPRESETS);
+}
+
 /* ------------------------------------------------- playlist and browser */
 static int s_menu_row;
 
@@ -1088,14 +1155,20 @@ static void on_row(lv_event_t *e)
     }
 }
 
+static void show(lv_obj_t *o, bool on)
+{
+    if (on) {
+        lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void layout(void)
 {
-    int y = MAIN_H + (s_set.show_eq ? EQ_H : 0);
-    if (s_set.show_eq) {
-        lv_obj_remove_flag(o_eq, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(o_eq, LV_OBJ_FLAG_HIDDEN);
-    }
+    int y = MAIN_H + (s_set.panel != PANEL_NONE ? EQ_H : 0);
+    show(o_eq, s_set.panel == PANEL_EQ);
+    show(o_dfx, s_set.panel == PANEL_DFX);
     int h = UI_H - y, list = h - TITLE_H - PL_BAR_H;
     lv_obj_set_pos(o_pl, 0, y);
     lv_obj_set_size(o_pl, UI_W, h);
@@ -1106,13 +1179,16 @@ static void layout(void)
     lv_obj_set_y(o_b2, by);
     lv_obj_set_y(o_b3, by);
     lv_obj_set_y(lv_obj_get_parent(o_pl_info), by + 6);
-    button_lamp(o_eqbtn, s_set.show_eq);
+    button_lamp(o_eqbtn, s_set.panel == PANEL_EQ);
+    button_lamp(o_dfxbtn, s_set.panel == PANEL_DFX);
     show_current();
 }
 
-static void on_eq_show(lv_event_t *e)
+/* EQ and DFX share a place; the button of the one showing hides it */
+static void on_panel(lv_event_t *e)
 {
-    s_set.show_eq = !s_set.show_eq;
+    panel_t p = (panel_t)(uintptr_t)lv_event_get_user_data(e);
+    s_set.panel = s_set.panel == p ? PANEL_NONE : p;
     layout();
     set_dirty();
 }
@@ -1290,8 +1366,9 @@ static void build_main(void)
     o_vol = slider(o_main, 378, y, 330, 44, S_VOL, 0, 100, s_set.volume, on_volume, NULL);
     y += 50;
     label(o_main, &font_small, C_WHITE, 336, y + 14, "BAL");
-    o_bal = slider(o_main, 378, y, 200, 44, S_BAL, -100, 100, s_set.eq.balance, on_balance, NULL);
-    o_eqbtn = button(o_main, 596, y, 112, 46, I_TEXT, "EQ", on_eq_show, NULL);
+    o_bal = slider(o_main, 378, y, 160, 44, S_BAL, -100, 100, s_set.eq.balance, on_balance, NULL);
+    o_eqbtn = button(o_main, 546, y, 74, 46, I_TEXT, "EQ", on_panel, (void *)PANEL_EQ);
+    o_dfxbtn = button(o_main, 624, y, 84, 46, I_TEXT, "DFX", on_panel, (void *)PANEL_DFX);
 
     y = TITLE_H + 216;
     o_seek = slider(o_main, 12, y, UI_W - 24, 48, S_SEEK, 0, 1000, 0, on_seek, NULL);
@@ -1328,6 +1405,23 @@ static void build_eq(void)
     }
 }
 
+static void build_dfx(void)
+{
+    o_dfx = window(MAIN_H, EQ_H, "DFX");
+    o_dfx_led = button(o_dfx, 12, TITLE_H, 110, 48, I_TEXT, "ON", on_dfx_on, NULL);
+    lv_obj_t *t = label(o_dfx, &font_small, C_GOLD, 130, TITLE_H + 16, "AUDIO ENHANCER");
+    lv_obj_set_width(t, 430);
+    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    button(o_dfx, 568, TITLE_H, 140, 48, I_TEXT, "PRESETS", on_fx_presets, NULL);
+    for (int i = 0; i < DFX_COUNT; i++) {
+        int cx = 82 + i * 139;
+        o_fx[i] = slider(o_dfx, cx - 27, TITLE_H + 60, 54, 166, S_BAND, 0, 10, s_set.dfx.amount[i], on_fx, (void *)(uintptr_t)i);
+        t = label(o_dfx, &font_small, C_WHITE, cx - 68, TITLE_H + 231, fx_names[i]);
+        lv_obj_set_width(t, 136);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    }
+}
+
 static void build_playlist(void)
 {
     o_pl = window(MAIN_H + EQ_H, 500, "PLAYLIST");
@@ -1359,6 +1453,9 @@ void ui_start(const char *root)
     settings_t in;
     if (plat_settings_load(&in, sizeof(in)) && in.magic == SET_MAGIC && in.repeat < 3) {
         s_set = in;
+    } else if (plat_settings_load(&in, sizeof(settings_v1_t)) && in.magic == SET_MAGIC && in.repeat < 3) {
+        in.dfx = s_set.dfx;     /* saved before there was DFX */
+        s_set = in;
     }
     s_root = root;
     s_touch_at = plat_ms();
@@ -1367,9 +1464,11 @@ void ui_start(const char *root)
     lv_obj_set_style_bg_color(o_scr, lv_color_hex(C_BODY), 0);
     build_main();
     build_eq();
+    build_dfx();
     build_playlist();
     modes_apply();
     eq_apply();
+    dfx_apply();
     pane_update();
     layout();
     s_set_dirty = false;

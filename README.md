@@ -19,15 +19,25 @@ The folder is read at every start: new files are added to the playlist and delet
 | Sun | brightness, five steps |
 | Power symbol | switch off (on USB power the board sleeps; its reset button wakes it) |
 | REPEAT | all, one, off |
-| EQ | shows or hides the equalizer; hidden, the playlist is longer |
-| PRESETS | equalizer presets, also switches the equalizer on |
+| EQ, DFX | show the equalizer or the enhancer; again hides it, for a longer playlist |
+| PRESETS | of the equalizer or the enhancer; picking one also switches it on |
 | Playlist | tap plays; hold for a menu (play, remove) |
 | CURRENT | scrolls to the playing track |
 | FILES, eject | browse the card: tap a file to add and play it, ADD ALL adds the folder; `.m3u` files work too |
 
-The screen goes dark after a minute without a touch and the music goes on; the first touch only wakes it. Plugging in headphones mutes the speaker. Volume, equalizer, brightness and modes are remembered.
+The screen goes dark after a minute without a touch and the music goes on; the first touch only wakes it. Plugging in headphones mutes the speaker. Volume, equalizer, DFX, brightness and modes are remembered.
 
 Not supported: Ogg Vorbis, FLAC, AAC, album art. Titles show Latin, Greek and Cyrillic; other scripts appear as boxes.
+
+## DFX
+
+An enhancer in the manner of the DFX plug-in for Winamp (own algorithms, `main/core/dfx.c`), after the equalizer in the chain:
+
+- **Fidelity** adds harmonics in the top octaves, which lossy compression removes.
+- **Ambience** adds a small room.
+- **3D Surround** widens the stereo image above the bass. Mono recordings are unaffected.
+- **Dynamic Boost** raises quiet passages by up to 9 dB and holds the peaks.
+- **HyperBass** raises the bass and adds its harmonics, which small speakers can play.
 
 ## Building
 
@@ -42,7 +52,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 
 ## Code
 
-- `main/core/`: file buffer, decoders, equalizer and spectrum, playlist, player threads. Portable; `platform.h` is what it needs.
+- `main/core/`: file buffer, decoders, equalizer, enhancer and spectrum, playlist, player threads. Portable; `platform.h` is what it needs.
 - `main/ui/`: the LVGL screen. Portable.
 - `main/port/`, `main/bsp/`: the Tab5. The BSP comes from m5tab_tiny386.
 - `components/`: libogg, opusfile (BSD) and minimp3 (CC0), unmodified. The Opus codec (`78/esp-opus`) and LVGL come from the component registry.

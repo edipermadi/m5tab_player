@@ -149,6 +149,99 @@ static void check_eq(void)
     CHECK(best == 12, "1 kHz lights bar %d of 24", best);
 }
 
+static int16_t s_p[2 * 96000];
+
+/* a tone (440 Hz unless given) of this amplitude through one effect; r_amp: right channel */
+static void through(int fx, int amount, double hz, double amp, double r_amp)
+{
+    dfx_params_t d = { .on = true };
+    if (fx >= 0) {
+        d.amount[fx] = amount;
+    }
+    dsp_set(&(dsp_params_t){ 0 });
+    dsp_set_dfx(&d);
+    for (int i = 0; i < 96000; i++) {
+        double v = 32767 * sin(2 * M_PI * hz * i / 48000);
+        s_p[2 * i] = (int16_t)(v * amp);
+        s_p[2 * i + 1] = (int16_t)(v * r_amp);
+    }
+    dsp_process(s_p, 96000, 48000);
+}
+#define DB(v) (20 * log10(v))
+#define LATE (s_p + 96000)      /* the second second, once settled */
+
+static void check_dfx(void)
+{
+    static int16_t ref[2 * 4800];
+    for (int i = 0; i < 9600; i++) {
+        ref[i] = s_p[i] = (int16_t)(rand() - RAND_MAX / 2);
+    }
+    dsp_set(&(dsp_params_t){ 0 });
+    dsp_set_dfx(&(dfx_params_t){ .on = false, .amount = { 10, 10, 10, 10, 10 } });
+    dsp_process(s_p, 4800, 48000);
+    CHECK(memcmp(ref, s_p, sizeof(ref)) == 0, "DFX off: untouched, bit for bit");
+    through(-1, 0, 440, 0.2, 0.2);
+    CHECK(fabs(DB(tone(LATE, 48000, 0, 440, 48000) / 0.2)) < 0.1, "DFX on, all at 0: level unchanged");
+    through(DFX_BOOST, 10, 440, 0.05, 0.05);
+    double q = DB(tone(LATE, 48000, 0, 440, 48000) / 0.05);
+    through(DFX_BOOST, 10, 440, 0.95, 0.95);
+    double l = DB(tone(LATE, 48000, 0, 440, 48000) / 0.95);
+    CHECK(fabs(q - 9) < 0.3 && l < 0 && l > -3, "dynamic boost: quiet %+.1f dB, loud %+.1f dB", q, l);
+    through(DFX_BASS, 10, 50, 0.1, 0.1);
+    double b = DB(tone(LATE, 48000, 0, 50, 48000) / 0.1), h = tone(LATE, 48000, 0, 100, 48000) / 0.1;
+    through(DFX_BASS, 10, 2000, 0.1, 0.1);
+    double m = DB(tone(LATE, 48000, 0, 2000, 48000) / 0.1);
+    CHECK(b > 5 && h > 0.2 && fabs(m) < 0.3, "hyperbass: 50 Hz %+.1f dB, 100 Hz harmonic %.2f, 2 kHz %+.1f dB", b, h, m);
+    through(DFX_FIDELITY, 10, 5000, 0.1, 0.1);
+    h = tone(LATE, 48000, 0, 10000, 48000) / 0.1;
+    through(DFX_FIDELITY, 10, 300, 0.1, 0.1);
+    m = DB(tone(LATE, 48000, 0, 300, 48000) / 0.1);
+    CHECK(h > 0.1 && fabs(m) < 0.3, "fidelity: 5 kHz gains a 10 kHz harmonic (%.2f), 300 Hz %+.1f dB", h, m);
+    through(DFX_SURROUND, 10, 1000, 0.2, 0.2);
+    int diff = 0;
+    for (int i = 0; i < 48000; i++) {
+        diff |= LATE[2 * i] - LATE[2 * i + 1];
+    }
+    through(DFX_SURROUND, 10, 1000, 0.2, 0.1);
+    double w = tone(LATE, 48000, 0, 1000, 48000) - tone(LATE, 48000, 1, 1000, 48000);
+    CHECK(diff == 0 && w > 0.14, "3D surround: mono stays mono, stereo is wider (0.10 -> %.2f)", w);
+    /* a click, then silence: a tail that dies away */
+    dsp_set_dfx(&(dfx_params_t){ .on = true, .amount = { 0, 10, 0, 0, 0 } });
+    memset(s_p, 0, sizeof(s_p));
+    for (int i = 0; i < 200; i++) {
+        s_p[i] = 20000;
+    }
+    dsp_process(s_p, 96000, 48000);
+    int early = 0, end = 0;
+    for (int i = 0; i < 9600; i++) {
+        early = abs(s_p[2 * 4800 + i]) > early ? abs(s_p[2 * 4800 + i]) : early;
+        end = abs(s_p[2 * 91200 + i]) > end ? abs(s_p[2 * 91200 + i]) : end;
+    }
+    CHECK(early > 200 && end < 10, "ambience: tail %d after 0.1 s, %d after 1.9 s", early, end);
+    /* everything up, loud noise and bass, every sample rate: no wrap-around */
+    static const int rates[] = { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000 };
+    int jumps = 0, silent = 0;
+    for (int k = 0; k < 9; k++) {
+        dsp_params_t e = { .on = true, .preamp = 12 };
+        memset(e.band, 12, sizeof(e.band));
+        dsp_set(&e);
+        dsp_set_dfx(&(dfx_params_t){ .on = true, .amount = { 10, 10, 10, 10, 10 } });
+        for (int i = 0; i < 96000; i++) {
+            s_p[2 * i] = s_p[2 * i + 1] = (int16_t)(32767 * sin(2 * M_PI * 60 * i / rates[k]));
+        }
+        dsp_process(s_p, 96000, rates[k]);
+        long sum = 0;
+        for (int i = 48000; i < 95999; i++) {
+            jumps += abs(s_p[2 * i + 2] - s_p[2 * i]) > 50000;
+            sum += abs(s_p[2 * i]);
+        }
+        silent += sum / 48000 < 3000;
+    }
+    CHECK(jumps == 0 && silent == 0, "everything at full on loud bass, 9 sample rates: no wrap-around, no drop-out (%d, %d)", jumps, silent);
+    dsp_set(&(dsp_params_t){ 0 });
+    dsp_set_dfx(&(dfx_params_t){ 0 });
+}
+
 static void check_playlist(void)
 {
     char a[64];
@@ -199,6 +292,7 @@ int main(int argc, char **argv)
     check_file(dir, "mono.opus", 48000, 1, 10, true, "Opus Mono");
     check_bad(dir);
     check_eq();
+    check_dfx();
     check_playlist();
     printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
     return s_fail != 0;
