@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TabAmp web flasher</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 40rem; margin: 3rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; }
+  esp-web-install-button { display: block; margin: 2rem 0; }
+  button { padding: .7rem 1.4rem; font: inherit; font-weight: 600; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>TabAmp</h1>
+<p>An MP3/Opus player for the M5Stack Tab5. Install it from the browser:</p>
+<ol>
+  <li>Connect the Tab5 to this computer with a USB-C data cable.</li>
+  <li>Press Install and pick the port, usually named “USB JTAG/serial debug unit”.</li>
+  <li>When updating, leave “Erase device” off to keep your settings.</li>
+</ol>
+
+<esp-web-install-button manifest="manifest.json">
+  <button slot="activate">Install <span id="version"></span></button>
+  <p slot="unsupported"><strong>This browser cannot flash devices.</strong> Use Chrome or Edge on a computer.</p>
+  <p slot="not-allowed"><strong>Flashing needs a secure page.</strong> Open this page over HTTPS.</p>
+</esp-web-install-button>
+
+<p>This build is for the pre-v3 ESP32-P4. For a Tab5 with a v3.x chip, build from source.</p>
+<p>To use esptool instead, <a href="firmware/tabamp-merged.bin" download>download the merged image</a>
+and write it at <code>0x0</code>. This resets the settings.</p>
+<p><a href="https://github.com/edipermadi/m5tab_player">Source and instructions</a></p>
+
+<script>
+  fetch("manifest.json").then(r => r.json())
+    .then(m => { document.getElementById("version").textContent = m.version; })
+    .catch(() => {});
+</script>
+</body>
+</html>

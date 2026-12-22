@@ -39,6 +39,10 @@ An enhancer in the manner of the DFX plug-in for Winamp (own algorithms, `main/c
 - **Dynamic Boost** raises quiet passages by up to 9 dB and holds the peaks.
 - **HyperBass** raises the bass and adds its harmonics, which small speakers can play.
 
+## Installing
+
+Flash the latest build from Chrome or Edge on a computer: <https://edipermadi.github.io/m5tab_player/>
+
 ## Building
 
 ESP-IDF 6.x (tested with 6.1):
@@ -57,6 +61,10 @@ idf.py -p /dev/ttyACM0 flash monitor
 - `main/port/`, `main/bsp/`: the Tab5. The BSP comes from m5tab_tiny386.
 - `components/`: libogg, opusfile (BSD) and minimp3 (CC0), unmodified. The Opus codec (`78/esp-opus`) and LVGL come from the component registry.
 - Fonts: DejaVu Sans Condensed Bold, converted with `lv_font_conv`.
+
+### Continuous integration
+
+`.github/workflows/build.yml` builds every push to `main`, `v*` tag and pull request, and keeps the binaries as the `tabamp-firmware` artifact. Pushes to `main` also publish the web flasher (`tools/webflasher`) to GitHub Pages; the repository's Pages source must be set to "GitHub Actions".
 
 ### On a PC
 
