@@ -17,6 +17,10 @@ void audio_out_write(const int16_t *stereo, int frames);
 void audio_out_volume(int percent);
 /* presses of a headset's volume keys since the last call: up minus down */
 int plat_volume_keys(void);
+/* and of its play/pause key */
+int plat_play_key(void);
+/* and of its track keys: next minus previous */
+int plat_track_keys(void);
 /* frames written but not yet heard */
 int audio_out_latency(void);
 

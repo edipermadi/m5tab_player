@@ -119,6 +119,8 @@ void audio_out_volume(int percent)
 }
 
 int plat_volume_keys(void) { return usb_audio_keys(); }
+int plat_play_key(void) { return usb_audio_play_key(); }
+int plat_track_keys(void) { return usb_audio_track_keys(); }
 
 void plat_brightness(int percent) { bsp_display_brightness_set(percent); }
 void plat_power_off(void) { power_off_board(s_panel); }

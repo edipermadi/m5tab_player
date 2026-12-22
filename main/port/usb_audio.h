@@ -14,3 +14,7 @@ int usb_audio_latency(int rate);
 void usb_audio_volume(int percent);     /* any thread, does not block */
 /* volume key presses on the device since the last call: up minus down */
 int usb_audio_keys(void);
+/* and of play/pause */
+int usb_audio_play_key(void);
+/* and of the track keys: next minus previous */
+int usb_audio_track_keys(void);

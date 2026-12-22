@@ -11,6 +11,7 @@
 #include "playlist.h"
 #include "resample.h"
 #include "text.h"
+#include "uac2_desc.h"
 
 static int s_fail;
 #define CHECK(c, ...) do { bool ok_ = (c); s_fail += !ok_; printf("%s  ", ok_ ? "ok  " : "FAIL"); printf(__VA_ARGS__); printf("\n"); } while (0)
@@ -319,14 +320,17 @@ static void check_hid(void)
         0x95, 0x14, 0x81, 0x02, 0x09, 0xf4, 0x75, 0x08, 0x95, 0x02, 0x91, 0x00, 0xc0,
     };
     static const uint8_t up[] = { 3, 0xe9, 0, 0, 0 }, down[] = { 3, 0xea, 0, 0, 0 }, none[] = { 3, 0, 0, 0, 0 };
-    static const uint8_t play[] = { 3, 0xcd, 0, 0, 0 }, phone[] = { 5, 0xe9, 0, 0, 0 };
+    static const uint8_t play[] = { 3, 0xcd, 0, 0, 0 }, phone[] = { 5, 0xe9, 0, 0, 0 }, stop[] = { 3, 0xb7, 0, 0, 0 };
     hid_keys_t k;
-    CHECK(sizeof(g435) == 125 && hid_keys_parse(&k, g435, sizeof(g435)) && k.n == 1, "G435: finds the volume keys");
+    CHECK(sizeof(g435) == 125 && hid_keys_parse(&k, g435, sizeof(g435)) == 31 && k.n == 1, "G435: finds the volume, play and track keys");
     int a = hid_keys_read(&k, up, 5), b = hid_keys_read(&k, up, 5), c = hid_keys_read(&k, none, 5);
     int d = hid_keys_read(&k, down, 5), e = hid_keys_read(&k, none, 5), f = hid_keys_read(&k, up, 5);
-    CHECK(a == 1 && b == 0 && c == 0 && d == -1 && e == 0 && f == 1, "  one step a press");
+    CHECK(a == HID_KEY_UP && b == 0 && c == 0 && d == HID_KEY_DOWN && e == 0 && f == HID_KEY_UP, "  each press counts once");
     hid_keys_read(&k, none, 5);
-    CHECK(!hid_keys_read(&k, play, 5) && !hid_keys_read(&k, phone, 5) && !hid_keys_read(&k, up, 1) && !hid_keys_read(&k, up, 0),
+    CHECK(hid_keys_read(&k, play, 5) == HID_KEY_PLAY && !hid_keys_read(&k, play, 5) && !hid_keys_read(&k, none, 5), "  play/pause");
+    static const uint8_t next[] = { 3, 0xb5, 0, 0, 0 }, prev[] = { 3, 0xb6, 0, 0, 0 };
+    CHECK(hid_keys_read(&k, next, 5) == HID_KEY_NEXT && hid_keys_read(&k, prev, 5) == HID_KEY_PREV && !hid_keys_read(&k, none, 5), "  next and previous");
+    CHECK(!hid_keys_read(&k, stop, 5) && !hid_keys_read(&k, none, 5) && !hid_keys_read(&k, phone, 5) && !hid_keys_read(&k, up, 1) && !hid_keys_read(&k, up, 0),
           "  other keys, other reports and short ones do nothing");
     /* a bit for each key, no report numbers: play, volume up, volume down, 5 spare */
     static const uint8_t bitmap[] = {
@@ -334,9 +338,9 @@ static void check_hid(void)
         0x75, 0x01, 0x95, 0x03, 0x81, 0x02, 0x95, 0x05, 0x81, 0x01, 0xc0,
     };
     static const uint8_t bits[] = { 1, 2, 4, 0 };
-    bool ok = hid_keys_parse(&k, bitmap, sizeof(bitmap));
-    CHECK(ok && hid_keys_read(&k, &bits[0], 1) == 0 && hid_keys_read(&k, &bits[1], 1) == 1 &&
-          hid_keys_read(&k, &bits[2], 1) == -1 && hid_keys_read(&k, &bits[3], 1) == 0, "keys as single bits");
+    int all = hid_keys_parse(&k, bitmap, sizeof(bitmap));
+    CHECK(all == 7 && hid_keys_read(&k, &bits[0], 1) == HID_KEY_PLAY && hid_keys_read(&k, &bits[1], 1) == HID_KEY_UP &&
+          hid_keys_read(&k, &bits[2], 1) == HID_KEY_DOWN && hid_keys_read(&k, &bits[3], 1) == 0, "keys as single bits");
     static const uint8_t mouse[] = { 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02, 0xc0 };
     CHECK(!hid_keys_parse(&k, mouse, sizeof(mouse)), "a mouse has none");
     /* damaged descriptors: the sanitizers watch */
@@ -351,6 +355,77 @@ static void check_hid(void)
         hid_keys_read(&k, bad, rand() % 64);
     }
     CHECK(true, "20000 damaged descriptors survived");
+}
+
+static void check_uac2(void)
+{
+    /* Apple's USB-C EarPods, rebuilt from lsusb: the sound part of configuration 1 */
+    static const uint8_t earpods[] = {
+        9, 2, 0xae, 1, 5, 1, 0, 0xa0, 150,
+        8, 11, 0, 3, 1, 0, 0x20, 0,
+        9, 4, 0, 0, 1, 1, 1, 0x20, 0,
+        9, 0x24, 1, 0, 2, 4, 0x91, 0, 0,
+        17, 0x24, 2, 1, 1, 1, 0, 9, 2, 3, 0, 0, 0, 0, 0, 0, 0,
+        18, 0x24, 6, 2, 8, 3, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 0,
+        12, 0x24, 3, 3, 2, 4, 4, 2, 9, 0, 0, 0,
+        17, 0x24, 2, 4, 2, 4, 3, 10, 1, 4, 0, 0, 0, 0, 0, 0, 0,
+        14, 0x24, 6, 5, 4, 3, 0, 0, 0, 12, 0, 0, 0, 0,
+        12, 0x24, 3, 6, 1, 1, 0, 5, 10, 0, 0, 0,
+        14, 0x24, 6, 7, 4, 3, 0, 0, 0, 12, 0, 0, 0, 0,
+        15, 0x24, 4, 8, 2, 1, 7, 2, 3, 0, 0, 0, 0, 0, 0,
+        8, 0x24, 10, 9, 7, 7, 0, 0,
+        8, 0x24, 10, 10, 7, 7, 0, 0,
+        7, 5, 0x81, 3, 6, 0, 1,
+        9, 4, 1, 0, 0, 1, 2, 0x20, 0,
+        9, 4, 1, 1, 1, 1, 2, 0x20, 0,
+        16, 0x24, 1, 1, 5, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0,
+        6, 0x24, 2, 1, 3, 24,
+        7, 5, 2, 13, 0x20, 1, 1,
+        8, 0x25, 1, 0, 0, 1, 100, 0,
+        9, 4, 1, 2, 1, 1, 2, 0x20, 0,
+        16, 0x24, 1, 1, 5, 1, 1, 0, 0, 0, 2, 3, 0, 0, 0, 0,
+        6, 0x24, 2, 1, 2, 16,
+        7, 5, 2, 13, 0xc0, 0, 1,
+        8, 0x25, 1, 0, 0, 1, 100, 0,
+        9, 4, 2, 0, 0, 1, 2, 0x20, 0,
+        9, 4, 2, 1, 1, 1, 2, 0x20, 0,
+        16, 0x24, 1, 6, 5, 1, 1, 0, 0, 0, 1, 4, 0, 0, 0, 0,
+        6, 0x24, 2, 1, 2, 16,
+        7, 5, 0x83, 13, 0x60, 0, 1,
+    };
+    const size_t len = sizeof(earpods);
+    uint8_t c[sizeof(earpods)];
+    uac2_out_t o;
+    CHECK(uac2_parse(&o, earpods, len, 1) == UAC2_OK && o.control_iface == 0 && o.iface == 1 && o.alt == 2 && o.ep == 2 &&
+          o.packet == 192 && o.clock == 9, "EarPods: 16-bit stereo output and its clock");
+    CHECK(o.unit == 2 && o.volume == 6 && o.mute == 1, "  the earphones' volume, not the microphone's");
+    CHECK(uac2_parse(&o, earpods, len, 2) == UAC2_NO_FORMAT, "  the microphone is no output");
+    memcpy(c, earpods, len);
+    for (size_t i = 0; i < len; i += c[i]) {
+        if (c[i + 1] == 5 && c[i + 2] == 2) {
+            c[i + 3] = 5;
+        }
+    }
+    CHECK(uac2_parse(&o, c, len, 1) == UAC2_OWN_CLOCK, "own clock: recognised");
+    memcpy(c, earpods, len);
+    for (size_t i = 0; i < len; i += c[i]) {
+        if (c[i + 1] == 4) {
+            c[i + 7] = 0;
+        }
+    }
+    CHECK(uac2_parse(&o, c, len, 1) == UAC2_NOT, "version 1.0: left to the other driver");
+    srand(2);
+    for (int i = 0; i < 50000; i++) {
+        size_t n = rand() % (len + 1);
+        uint8_t *exact = malloc(n + 1);     /* the sanitizer sees any step past the end */
+        memcpy(exact + 1, earpods, n);
+        for (int j = 0; n && j < 5; j++) {
+            exact[1 + rand() % n] = rand();
+        }
+        uac2_parse(&o, exact + 1, n, 1);
+        free(exact);
+    }
+    CHECK(true, "50000 damaged descriptors survived");
 }
 
 static void check_playlist(void)
@@ -406,6 +481,7 @@ int main(int argc, char **argv)
     check_dfx();
     check_resample();
     check_hid();
+    check_uac2();
     check_playlist();
     printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
     return s_fail != 0;

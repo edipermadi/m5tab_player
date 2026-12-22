@@ -1,9 +1,9 @@
 /*
- * USB Audio Class 1.0 output on the USB-A port (the P4's high-speed OTG
+ * USB Audio Class output on the USB-A port (the P4's high-speed OTG
  * controller; the USB-C port with the console is a separate one). The 5 V is
  * switched on in bsp_power.c.
  *
- * Espressif's class driver calls back from its own task. Everything that opens,
+ * Two drivers: Espressif's for version 1.0 and uac2.c for 2.0. They call back from their own tasks. Everything that opens,
  * closes or sends control requests is passed on to usb_audio_task, as those
  * calls wait for the bus. s_lock keeps the audio thread's writes and the
  * closing of the device apart.
@@ -25,6 +25,7 @@
 #include "usb/hid_host.h"
 #include "usb/uac_host.h"
 #include "usb/usb_host.h"
+#include "uac2.h"
 
 static const char *TAG = "usb_audio";
 
@@ -43,6 +44,9 @@ typedef struct {
 static QueueHandle_t s_events;
 static SemaphoreHandle_t s_lock;
 static uac_host_device_handle_t s_dev;      /* changed by usb_audio_task, under s_lock */
+/* s_dev for the one device uac2.c has open; never passed to the 1.0 driver */
+static char s_v2_mark;
+#define V2 ((uac_host_device_handle_t)&s_v2_mark)
 static atomic_bool s_active;
 static atomic_int s_rate;                   /* the device's */
 static atomic_int s_volume = 60;
@@ -50,6 +54,8 @@ static atomic_bool s_volume_sent;           /* an EV_VOLUME is on its way */
 static _Atomic float s_gain;                /* in software: mute, or no volume control */
 static bool s_has_volume;
 static atomic_int s_keys;                   /* volume presses not yet fetched */
+static atomic_int s_play_key;               /* and of play/pause */
+static atomic_int s_track_keys;             /* and next minus previous */
 static int16_t s_db_min, s_db_max;          /* 1/256 dB */
 
 static void post(event_t e)
@@ -58,6 +64,8 @@ static void post(event_t e)
         ESP_LOGE(TAG, "event %d lost", e.kind);
     }
 }
+
+static void on_v2_gone(void) { post((event_t){ .kind = EV_GONE, .dev = V2 }); }
 
 static void on_device(uac_host_device_handle_t dev, const uac_host_device_event_t event, void *arg)
 {
@@ -82,7 +90,10 @@ static void on_buttons(hid_host_device_handle_t hid, const hid_host_interface_ev
         uint8_t report[64];
         size_t len = 0;
         if (hid_host_device_get_raw_input_report_data(hid, report, sizeof(report), &len) == ESP_OK) {
-            s_keys += hid_keys_read(keys, report, len);
+            int pressed = hid_keys_read(keys, report, len);
+            s_keys += !!(pressed & HID_KEY_UP) - !!(pressed & HID_KEY_DOWN);
+            s_play_key += !!(pressed & HID_KEY_PLAY);
+            s_track_keys += !!(pressed & HID_KEY_NEXT) - !!(pressed & HID_KEY_PREV);
         }
     } else if (event == HID_HOST_INTERFACE_EVENT_DISCONNECTED) {
         hid_host_device_close(hid);
@@ -107,10 +118,13 @@ static void open_buttons(hid_host_device_handle_t hid)
     }
     size_t len = 0;
     const uint8_t *desc = hid_host_get_report_descriptor(hid, &len);
-    /* without volume keys it stays open but is not listened to */
-    if (desc && hid_keys_parse(keys, desc, len)) {
+    /* without such keys it stays open but is not listened to */
+    int has = desc ? hid_keys_parse(keys, desc, len) : 0;
+    if (has) {
         esp_err_t err = hid_host_device_start(hid);
-        ESP_LOGI(TAG, "volume keys: %s", esp_err_to_name(err));
+        ESP_LOGI(TAG, "buttons:%s%s%s, %s", has & (HID_KEY_UP | HID_KEY_DOWN) ? " volume" : "",
+                 has & HID_KEY_PLAY ? " play/pause" : "",
+                 has & (HID_KEY_NEXT | HID_KEY_PREV) ? " tracks" : "", esp_err_to_name(err));
     }
 }
 
@@ -157,7 +171,8 @@ static void apply_volume(uac_host_device_handle_t dev)
     }
     if (s_has_volume) {
         int db = s_db_max - (int)(down * 256);
-        esp_err_t err = uac_host_device_set_volume_db(dev, db < s_db_min ? s_db_min : db);
+        db = db < s_db_min ? s_db_min : db;
+        esp_err_t err = dev == V2 ? uac2_set_volume(db) : uac_host_device_set_volume_db(dev, db);
         if (err == ESP_OK) {
             s_gain = 1;
             return;
@@ -168,10 +183,41 @@ static void apply_volume(uac_host_device_handle_t dev)
     s_gain = __builtin_powf(10, -down / 20);
 }
 
+/* sound goes to dev from here on */
+static void use(uac_host_device_handle_t dev, int rate)
+{
+    if (s_has_volume) {
+        ESP_LOGI(TAG, "sound goes to USB, %d Hz, volume %d..%d dB", rate, s_db_min / 256, s_db_max / 256);
+    } else {
+        ESP_LOGI(TAG, "sound goes to USB, %d Hz, volume in software", rate);
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_dev = dev;
+    s_rate = rate;
+    s_active = true;
+    xSemaphoreGive(s_lock);
+}
+
 static void open_device(uint8_t addr, uint8_t iface)
 {
     if (s_dev) {
         ESP_LOGW(TAG, "a second sound device is ignored");
+        return;
+    }
+    esp_err_t err = uac2_open(addr, iface, QUEUE_FRAMES * 4);
+    if (err == ESP_OK) {
+        s_has_volume = uac2_volume_range(&s_db_min, &s_db_max);
+        s_gain = 0;
+        apply_volume(V2);
+        err = uac2_start();
+        if (err == ESP_OK) {
+            use(V2, UAC2_RATE);
+            return;
+        }
+        uac2_close();
+    }
+    if (err != ESP_ERR_NOT_FOUND) {
+        ESP_LOGE(TAG, "USB Audio 2.0 device: %s", esp_err_to_name(err));
         return;
     }
     uac_host_device_handle_t dev;
@@ -182,7 +228,7 @@ static void open_device(uint8_t addr, uint8_t iface)
         .callback = on_device,
         .buffer_heap_caps = MALLOC_CAP_SPIRAM,
     };
-    esp_err_t err = uac_host_device_open(&cfg, &dev);
+    err = uac_host_device_open(&cfg, &dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "open: %s", esp_err_to_name(err));
         return;
@@ -213,16 +259,7 @@ static void open_device(uint8_t addr, uint8_t iface)
         uac_host_device_close(dev);
         return;
     }
-    if (s_has_volume) {
-        ESP_LOGI(TAG, "sound goes to USB, %d Hz, volume %d..%d dB", rate, s_db_min / 256, s_db_max / 256);
-    } else {
-        ESP_LOGI(TAG, "sound goes to USB, %d Hz, volume in software", rate);
-    }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_dev = dev;
-    s_rate = rate;
-    s_active = true;
-    xSemaphoreGive(s_lock);
+    use(dev, rate);
 }
 
 static void usb_audio_task(void *arg)
@@ -242,7 +279,11 @@ static void usb_audio_task(void *arg)
             s_active = false;
             s_dev = NULL;
             xSemaphoreGive(s_lock);
-            uac_host_device_close(e.dev);
+            if (e.dev == V2) {
+                uac2_close();
+            } else {
+                uac_host_device_close(e.dev);
+            }
             ESP_LOGI(TAG, "unplugged");
             break;
         case EV_VOLUME:
@@ -260,8 +301,12 @@ static void usb_audio_task(void *arg)
             if (s_dev && e.dev == s_dev) {
                 ESP_LOGW(TAG, "stalled, restarting the stream");
                 xSemaphoreTake(s_lock, portMAX_DELAY);
-                uac_host_device_suspend(s_dev);
-                uac_host_device_resume(s_dev);
+                if (s_dev == V2) {
+                    uac2_restart();
+                } else {
+                    uac_host_device_suspend(s_dev);
+                    uac_host_device_resume(s_dev);
+                }
                 xSemaphoreGive(s_lock);
             }
             break;
@@ -281,6 +326,10 @@ static void usb_lib_task(void *arg)
             .core_id = 1,
             .callback = on_driver,
         };
+        esp_err_t e = uac2_install(TASK_PRIO, 1, on_v2_gone);   /* first: the other reports devices */
+        if (e != ESP_OK) {
+            ESP_LOGW(TAG, "no USB Audio 2.0: %s", esp_err_to_name(e));
+        }
         err = uac_host_install(&uac);
     }
     if (err == ESP_OK) {
@@ -333,7 +382,8 @@ static bool push(int16_t *pcm, int frames)
         /* short waits, so that unplugging is not held up */
         xSemaphoreTake(s_lock, portMAX_DELAY);
         uac_host_device_handle_t dev = s_dev;
-        esp_err_t err = dev ? uac_host_device_write(dev, (uint8_t *)pcm, frames * 4, pdMS_TO_TICKS(20)) : ESP_OK;
+        esp_err_t err = !dev ? ESP_OK : dev == V2 ? uac2_write(pcm, frames * 4, pdMS_TO_TICKS(20)) :
+                        uac_host_device_write(dev, (uint8_t *)pcm, frames * 4, pdMS_TO_TICKS(20));
         xSemaphoreGive(s_lock);
         if (!dev) {
             return false;
@@ -382,6 +432,8 @@ int usb_audio_latency(int rate)
 }
 
 int usb_audio_keys(void) { return atomic_exchange(&s_keys, 0); }
+int usb_audio_play_key(void) { return atomic_exchange(&s_play_key, 0); }
+int usb_audio_track_keys(void) { return atomic_exchange(&s_track_keys, 0); }
 
 void usb_audio_volume(int percent)
 {

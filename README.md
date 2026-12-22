@@ -25,7 +25,7 @@ The folder is read at every start: new files are added to the playlist and delet
 | CURRENT | scrolls to the playing track |
 | FILES, eject | browse the card: tap a file to add and play it, ADD ALL adds the folder; `.m3u` files work too |
 
-The screen goes dark after a minute without a touch and the music goes on; the first touch only wakes it. Plugging in headphones mutes the speaker. A USB headset, wireless headset dongle or DAC in the USB-A port takes over the sound until it is unplugged; its volume keys move the volume on the screen. It must be USB Audio Class 1.0 with 16-bit stereo at 48 or 44.1 kHz. Volume, equalizer, DFX, brightness and modes are remembered.
+The screen goes dark after a minute without a touch and the music goes on; the first touch only wakes it. Plugging in headphones mutes the speaker. A USB headset, wireless headset dongle or DAC in the USB-A port takes over the sound until it is unplugged; its volume keys move the volume on the screen and its play/pause key works (pressed twice: next track). USB Audio Class 1.0 devices with 16-bit stereo at 48 or 44.1 kHz work, and simple 2.0 ones such as Apple's USB-C EarPods; 2.0 devices with their own clock (many DACs) do not. Volume, equalizer, DFX, brightness and modes are remembered.
 
 Not supported: Ogg Vorbis, FLAC, AAC, album art. Titles show Latin, Greek and Cyrillic; other scripts appear as boxes.
 

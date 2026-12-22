@@ -655,6 +655,7 @@ static void on_seek(lv_event_t *e)
     }
 }
 
+#define DOUBLE_MS 400       /* two presses of its play/pause key this close: next track */
 #define VOLUME_STEP 5       /* % for a press of a headset's key */
 
 static void on_volume(lv_event_t *e)
@@ -667,13 +668,38 @@ static void on_volume(lv_event_t *e)
     set_dirty();
 }
 
-/* the volume keys of a USB headset */
-static void volume_keys(void)
+/* the buttons of a USB headset */
+static void headset_keys(void)
 {
     int steps = plat_volume_keys();
     if (steps) {
         lv_slider_set_value(o_vol, s_set.volume + steps * VOLUME_STEP, LV_ANIM_OFF);    /* it clamps */
         on_volume(NULL);
+    }
+    /* the first press acts at once, so pausing does not lag; a second one
+       soon after skips, which also starts playing again */
+    static uint32_t pressed_at;
+    static bool pressed;
+    uint32_t now = plat_ms();
+    for (int n = plat_play_key(); n > 0; n--) {
+        if (pressed && now - pressed_at < DOUBLE_MS) {
+            pressed = false;
+            player_next();
+        } else {
+            pressed = true;
+            pressed_at = now;
+            if (s_st.state == PS_STOPPED) {
+                player_play();
+            } else {
+                player_pause();
+            }
+        }
+    }
+    int track = plat_track_keys();
+    if (track > 0) {
+        player_next();
+    } else if (track < 0) {
+        player_prev();
     }
 }
 
@@ -1227,7 +1253,6 @@ bool ui_touch_activity(bool down)
 
 static void frame(lv_timer_t *t)
 {
-    volume_keys();
     static uint32_t pl_ver = ~0u, list_ver = ~0u, slow_at;
     static int cur = -2;
     static unsigned errors;
@@ -1235,6 +1260,7 @@ static void frame(lv_timer_t *t)
     static bool first = true, scanning;
     uint32_t now = plat_ms();
     player_status(&s_st);
+    headset_keys();
 
     if (!s_blank && now - s_touch_at > BLANK_MS) {
         s_blank = true;

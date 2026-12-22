@@ -2,16 +2,18 @@
 #include <string.h>
 
 #define PAGE_CONSUMER 0x0C
-#define VOLUME_UP     (PAGE_CONSUMER << 16 | 0xE9)
-#define VOLUME_DOWN   (PAGE_CONSUMER << 16 | 0xEA)
 
-bool hid_keys_parse(hid_keys_t *k, const uint8_t *desc, size_t len)
+/* in the order of the HID_KEY_ flags: volume up, volume down, play/pause, next, previous */
+static const uint8_t s_code[HID_KEYS] = { 0xE9, 0xEA, 0xCD, 0xB5, 0xB6 };
+
+int hid_keys_parse(hid_keys_t *k, const uint8_t *desc, size_t len)
 {
     static const uint8_t bytes[] = { 0, 1, 2, 4 };
     uint32_t page = 0, usage[16], from = 0, to = 0;
     int32_t logical_min = 0;
     int size = 0, count = 0, id = 0, usages = 0;
     bool range = false;
+    int found = 0;
     int at[256] = { 0 };        /* bits so far, by report */
 
     memset(k, 0, sizeof(*k));
@@ -46,31 +48,36 @@ bool hid_keys_parse(hid_keys_t *k, const uint8_t *desc, size_t len)
         case 0x28: to = full; range = true; break;
         case 0x80: {            /* input */
             bool array = !(v & 2);
-            int up = -1, down = -1;
-            if (!(v & 1) && array) {
-                if (range && from <= VOLUME_UP && to >= VOLUME_DOWN && size >= 8 && size <= 16) {
-                    up = down = at[id];
+            int at_bit[HID_KEYS], here = 0;
+            for (int key = 0; key < HID_KEYS; key++) {
+                uint32_t want = PAGE_CONSUMER << 16 | s_code[key];
+                at_bit[key] = -1;
+                if (v & 1) {            /* padding */
+                    continue;
                 }
-            } else if (!(v & 1) && size == 1) {
-                for (int b = 0; b < count; b++) {
-                    uint32_t u = range ? from + b : b < usages ? usage[b] : 0;
-                    if (u == VOLUME_UP) {
-                        up = at[id] + b;
-                    } else if (u == VOLUME_DOWN) {
-                        down = at[id] + b;
+                if (array) {
+                    if (range && from <= want && to >= want && size >= 8 && size <= 16) {
+                        here |= 1 << key;
+                    }
+                } else if (size == 1) {
+                    for (int b = 0; b < count; b++) {
+                        if ((range ? from + b : b < usages ? usage[b] : 0) == want) {
+                            at_bit[key] = at[id] + b;
+                            here |= 1 << key;
+                        }
                     }
                 }
             }
-            if ((up >= 0 || down >= 0) && k->n < HID_KEYS_FIELDS) {
+            if (here && k->n < HID_KEYS_FIELDS) {
                 k->f[k->n].id = id;
                 k->f[k->n].array = array;
                 k->f[k->n].size = size;
                 k->f[k->n].count = count;
                 k->f[k->n].bit = at[id];
                 k->f[k->n].base = (int32_t)(from & 0xFFFF) - logical_min;
-                k->f[k->n].up_bit = up;
-                k->f[k->n].down_bit = down;
+                memcpy(k->f[k->n].key_bit, at_bit, sizeof(at_bit));
                 k->n++;
+                found |= here;
             }
             at[id] += size * count;
         }   /* fall through */
@@ -81,7 +88,7 @@ bool hid_keys_parse(hid_keys_t *k, const uint8_t *desc, size_t len)
             break;
         }
     }
-    return k->n > 0;
+    return found;
 }
 
 static uint32_t bits(const uint8_t *p, size_t len, int at, int size)
@@ -97,7 +104,7 @@ static uint32_t bits(const uint8_t *p, size_t len, int at, int size)
 
 int hid_keys_read(hid_keys_t *k, const uint8_t *report, size_t len)
 {
-    int id = 0, steps = 0;
+    int id = 0, pressed = 0;
     if (k->ids) {
         if (!len) {
             return 0;
@@ -109,20 +116,21 @@ int hid_keys_read(hid_keys_t *k, const uint8_t *report, size_t len)
         if (k->f[i].id != id) {
             continue;
         }
-        bool up = false, down = false;
+        int down = 0;
         if (k->f[i].array) {
             for (int e = 0; e < k->f[i].count && (size_t)e < len; e++) {
                 int32_t code = (int32_t)bits(report, len, k->f[i].bit + e * k->f[i].size, k->f[i].size) + k->f[i].base;
-                up |= code == (VOLUME_UP & 0xFFFF);
-                down |= code == (VOLUME_DOWN & 0xFFFF);
+                for (int key = 0; key < HID_KEYS; key++) {
+                    down |= (code == s_code[key]) << key;
+                }
             }
         } else {
-            up = bits(report, len, k->f[i].up_bit, 1);
-            down = bits(report, len, k->f[i].down_bit, 1);
+            for (int key = 0; key < HID_KEYS; key++) {
+                down |= (int)bits(report, len, k->f[i].key_bit[key], 1) << key;
+            }
         }
-        steps += (up && !k->f[i].up) - (down && !k->f[i].down);
-        k->f[i].up = up;
+        pressed |= down & ~k->f[i].down;
         k->f[i].down = down;
     }
-    return steps > 0 ? 1 : steps < 0 ? -1 : 0;
+    return pressed;
 }
