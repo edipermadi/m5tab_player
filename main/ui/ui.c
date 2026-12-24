@@ -801,12 +801,17 @@ static void menu_open(const char *title, const item_t *it, int n)
 
 static void on_cancel(lv_event_t *e) { menu_close(); }
 
-static void on_power_yes(lv_event_t *e)
+static void power_off(void)
 {
     plat_settings_save(&s_set, sizeof(s_set));
     player_stop();
     plat_sleep_ms(200);
     plat_power_off();
+}
+
+static void on_power_yes(lv_event_t *e)
+{
+    power_off();
     menu_close();
 }
 
@@ -1233,7 +1238,12 @@ static void on_panel(lv_event_t *e)
 }
 
 /* ---------------------------------------------------------- once a frame */
+#ifndef BLANK_MS
 #define BLANK_MS 60000
+#endif
+#ifndef IDLE_OFF_MS
+#define IDLE_OFF_MS (5 * 60000)     /* dark and silent this long: switch off */
+#endif
 static uint32_t s_touch_at;
 static bool s_blank, s_swallow;
 
@@ -1259,6 +1269,7 @@ static void frame(lv_timer_t *t)
     static unsigned errors;
     static play_state_t state = PS_STOPPED;
     static bool first = true, scanning;
+    static uint32_t busy_at;
     uint32_t now = plat_ms();
     player_status(&s_st);
     headset_keys();
@@ -1266,6 +1277,12 @@ static void frame(lv_timer_t *t)
     if (!s_blank && now - s_touch_at > BLANK_MS) {
         s_blank = true;
         plat_brightness(0);
+    }
+    if (!s_blank || s_st.state == PS_PLAYING || s_st.scanning) {
+        busy_at = now;
+    } else if (now - busy_at > IDLE_OFF_MS) {
+        busy_at = now;
+        power_off();
     }
     if (s_set_dirty && now - s_set_at > 2000) {
         s_set_dirty = false;
