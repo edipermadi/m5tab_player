@@ -1242,10 +1242,13 @@ static void on_panel(lv_event_t *e)
 #define BLANK_MS 60000
 #endif
 #ifndef IDLE_OFF_MS
-#define IDLE_OFF_MS (5 * 60000)     /* dark and silent this long: switch off */
+#define IDLE_OFF_MS (5 * 60000)     /* dark, silent and unplugged this long: switch off */
 #endif
 static uint32_t s_touch_at;
 static bool s_blank, s_swallow;
+static volatile bool s_dark_now;
+
+void ui_dark_now(void) { s_dark_now = true; }
 
 bool ui_touch_activity(bool down)
 {
@@ -1268,17 +1271,19 @@ static void frame(lv_timer_t *t)
     static int cur = -2;
     static unsigned errors;
     static play_state_t state = PS_STOPPED;
-    static bool first = true, scanning;
+    static bool first = true, scanning, unplugged;
     static uint32_t busy_at;
     uint32_t now = plat_ms();
     player_status(&s_st);
     headset_keys();
 
-    if (!s_blank && now - s_touch_at > BLANK_MS) {
+    bool dark_now = s_dark_now;
+    s_dark_now = false;
+    if (!s_blank && (dark_now || now - s_touch_at > BLANK_MS)) {
         s_blank = true;
         plat_brightness(0);
     }
-    if (!s_blank || s_st.state == PS_PLAYING || s_st.scanning) {
+    if (!s_blank || !unplugged || s_st.state == PS_PLAYING || s_st.scanning) {
         busy_at = now;
     } else if (now - busy_at > IDLE_OFF_MS) {
         busy_at = now;
@@ -1291,6 +1296,7 @@ static void frame(lv_timer_t *t)
     if (first || now - slow_at > 5000) {
         bool charging = false;
         int pct = plat_battery(&charging);
+        unplugged = plat_on_battery();
         char s[24] = "";
         if (pct >= 0) {
             snprintf(s, sizeof(s), "%s%d%%", charging ? "+" : "", pct);

@@ -43,7 +43,7 @@ void app_main(void)
     }
     ESP_LOGI(TAG, "panel: %s", bsp_display_panel_name());
     bsp_c6_power(false);        /* no Wi-Fi here: save its power */
-    plat_init(panel);
+    plat_init();
     s_card = storage_init();
     if (s_card) {
         struct stat st;

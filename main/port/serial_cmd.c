@@ -4,6 +4,9 @@
  *   status       player, memory, stacks
  *   draw         screen updates since the last "draw"
  *   tasks        CPU time by task over one second
+ *   power        CPU clock, battery, and the average battery drain in each
+ *                state while unplugged since the start
+ *   dark         screen off now, without waiting for the minute
  *   tap X Y      touch the screen there
  *   hold X Y     a long press
  *   drag X Y X2 Y2
@@ -19,6 +22,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_heap_caps.h"
+#include "esp_private/esp_clk.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "miniz.h"
@@ -27,6 +31,7 @@
 #include "../core/player.h"
 #include "../core/playlist.h"
 #include "../ui/ui.h"
+#include "../bsp/bsp_board.h"
 #include "lvgl_tab5.h"
 #include "plat_tab5.h"
 #include "serial_cmd.h"
@@ -230,6 +235,15 @@ static void tasks(void)
     }
 }
 
+static void power(void)
+{
+    bsp_battery_t b = { 0 };
+    esp_err_t err = bsp_battery_read(&b);
+    printf("POWER cpu=%d MHz screen=%s codec=%s battery=%s %d mV/cell %d mA\n", esp_clk_cpu_freq() / 1000000,
+           lvgl_tab5_front() ? "on" : "off", plat_board_sound() ? "on" : "off", err == ESP_OK ? "ok" : esp_err_to_name(err), b.cell_mv, b.current_ma);
+    plat_drain_print();
+}
+
 static void ls(const char *dir)
 {
     DIR *d = opendir(dir);
@@ -261,6 +275,10 @@ static void run(const char *cmd)
         draw_stats();
     } else if (strcmp(cmd, "tasks") == 0) {
         tasks();
+    } else if (strcmp(cmd, "power") == 0) {
+        power();
+    } else if (strcmp(cmd, "dark") == 0) {
+        ui_dark_now();
     } else if (sscanf(cmd, "tap %d %d", &a, &b) == 2) {
         touch(a, b, a, b, 80);
     } else if (sscanf(cmd, "hold %d %d", &a, &b) == 2) {
@@ -270,7 +288,7 @@ static void run(const char *cmd)
     } else if (strncmp(cmd, "ls", 2) == 0) {
         ls(cmd[2] == ' ' ? cmd + 3 : "/sdcard");
     } else if (cmd[0]) {
-        printf("commands: shot, status, draw, tasks, tap X Y, hold X Y, drag X Y X2 Y2, ls [DIR]\n");
+        printf("commands: shot, status, draw, tasks, power, dark, tap X Y, hold X Y, drag X Y X2 Y2, ls [DIR]\n");
     }
 }
 

@@ -104,6 +104,12 @@ void bsp_diag_note(int slot, const char *fmt, ...);
 esp_err_t bsp_display_new(esp_lcd_panel_handle_t *ret_panel);
 bsp_panel_kind_t bsp_display_panel_kind(void);
 const char *bsp_display_panel_name(void);
+/* Panel asleep, DSI link, its PHY and supply off, frame buffers freed;
+ * bsp_display_new() brings it all back, with a new handle. Does nothing where
+ * bsp_display_can_switch_off() is false: the ST712x read the touch too, and
+ * stop doing so without the video signal. */
+bool bsp_display_can_switch_off(void);
+void bsp_display_off(void);
 
 /* Backlight brightness 0..100 %; below 10 % darker than the number says. */
 void bsp_display_brightness_set(int percent);
@@ -121,6 +127,11 @@ void bsp_audio_release(void);
 esp_err_t bsp_audio_write(const int16_t *stereo_frames, size_t frames, uint32_t timeout_ms);
 /* 0..100 % (0 = mute). */
 void bsp_audio_set_volume(int percent);
+/* Codec outputs, DAC and I2S off, and on again. The amp is the caller's: off
+ * before sleeping, on after waking. No writes while asleep; a rate set then
+ * counts from waking. */
+void bsp_audio_sleep(void);
+esp_err_t bsp_audio_wake(void);
 
 #ifdef __cplusplus
 }

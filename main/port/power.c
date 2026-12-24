@@ -16,18 +16,14 @@
 
 static const char *TAG = "power";
 
-void power_off_board(esp_lcd_panel_handle_t panel)
+void power_off_board(void)
 {
     ESP_LOGW(TAG, "everything off, deep sleep (reset = power on)");
 
     bsp_audio_amp_set(false);
 
     bsp_display_brightness_set(0);
-    if (panel) {
-        esp_lcd_panel_disp_on_off(panel, false);
-        esp_lcd_panel_disp_sleep(panel, true);
-        vTaskDelay(pdMS_TO_TICKS(120)); /* sleep-in takes up to 120 ms */
-    }
+    bsp_display_off();
     /* backlight enable low through deep sleep (held where the chip can:
        P4 rev >= 3.0; earlier ones leave the pin to the board's pull-down) */
     gpio_reset_pin(BSP_LCD_BACKLIGHT_GPIO);

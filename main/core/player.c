@@ -6,14 +6,17 @@
 #include "playlist.h"
 #include "text.h"
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #define CHUNK 2880          /* 60 ms at 48 kHz: the longest Opus packet group we take at once */
+#define SLEEP_AFTER_S 3     /* paused or stopped this long: sound output off */
 
 typedef enum { CMD_NONE, CMD_OPEN, CMD_STOP, CMD_NEXT, CMD_PREV } cmd_t;
 
@@ -118,9 +121,22 @@ static void audio_thread(void *arg)
     int failures = 0;
 
     for (;;) {
+        bool asleep = false;
         pthread_mutex_lock(&s_lock);
         while (s_cmd == CMD_NONE && s_st.state != PS_PLAYING && !(dec && s_seek_ms >= 0)) {
-            pthread_cond_wait(&s_cond, &s_lock);
+            if (asleep) {
+                pthread_cond_wait(&s_cond, &s_lock);
+                continue;
+            }
+            struct timespec t;
+            clock_gettime(CLOCK_REALTIME, &t);
+            t.tv_sec += SLEEP_AFTER_S;
+            if (pthread_cond_timedwait(&s_cond, &s_lock, &t) == ETIMEDOUT) {
+                asleep = true;
+                pthread_mutex_unlock(&s_lock);
+                audio_out_sleep();
+                pthread_mutex_lock(&s_lock);
+            }
         }
         cmd_t cmd = s_cmd;
         int index = s_open_index, seek = s_seek_ms;

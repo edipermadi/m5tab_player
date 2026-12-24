@@ -147,6 +147,19 @@ void bsp_codec_mute(bool mute)
     }
 }
 
+void bsp_codec_power_down(void)
+{
+    if (!s_codec) {
+        return;
+    }
+    bsp_codec_mute(true);
+    es_wr(ES8388_DACPOWER, 0xC0);              /* DAC and outputs off */
+    es_wr(ES8388_ADCPOWER, 0xFF);              /* ADC, inputs and mic bias off */
+    /* digital blocks, state machines and DLLs off. The two references stay
+       on: letting them drop and charge again pops in headphones */
+    es_wr(ES8388_CHIPPOWER, 0xFC);
+}
+
 void bsp_codec_set_volume(int percent)
 {
     if (!s_codec) {

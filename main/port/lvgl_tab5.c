@@ -68,6 +68,10 @@ static void swap(esp_lcd_panel_handle_t panel)
 
 static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
 {
+    if (!s_fb[s_back]) {        /* the display is off */
+        lv_display_flush_ready(d);
+        return;
+    }
     int w = lv_area_get_width(a);
     s_px += lv_area_get_size(a);
     for (int y = a->y1; y <= a->y2; y++, px += w * 2) {
@@ -138,14 +142,55 @@ static void touch_read(lv_indev_t *in, lv_indev_data_t *data)
     data->state = ui_touch_activity(down) && down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
+static void attach(esp_lcd_panel_handle_t panel)
+{
+    ESP_ERROR_CHECK(esp_lcd_dpi_panel_get_frame_buffer(panel, BSP_LCD_FBS, (void **)&s_fb[0], (void **)&s_fb[1]));
+    const esp_lcd_dpi_panel_event_callbacks_t cbs = { .on_frame_buf_complete = on_refreshed };
+    ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL));
+}
+
+void lvgl_tab5_sleep(void)
+{
+    /* the title goes on scrolling: do not draw it */
+    lv_display_enable_invalidation(lv_display_get_default(), false);
+    if (bsp_display_can_switch_off()) {
+        s_fb[0] = s_fb[1] = NULL;
+        bsp_display_off();
+    }
+}
+
+void lvgl_tab5_wake(void)
+{
+    lv_display_t *d = lv_display_get_default();
+    lv_display_enable_invalidation(d, true);
+    lv_obj_invalidate(lv_display_get_screen_active(d));
+    if (s_fb[0]) {              /* it stayed on */
+        lv_refr_now(d);
+        return;
+    }
+    esp_lcd_panel_handle_t panel;
+    esp_err_t err = bsp_display_new(&panel);
+    if (err != ESP_OK) {
+        /* dark until the next blanking and touch */
+        ESP_LOGE("lvgl", "display did not come back: %s", esp_err_to_name(err));
+        return;
+    }
+    /* a new panel shows buffer 0 */
+    s_back = 1;
+    s_nareas = 0;
+    s_prev_y1 = UI_H;
+    s_prev_y2 = -1;
+    attach(panel);
+    lv_display_set_user_data(d, panel);
+    lv_refr_now(d);
+}
+
 void lvgl_tab5_init(esp_lcd_panel_handle_t panel)
 {
     lv_init();
     lv_tick_set_cb(tick);
     s_refreshed = xSemaphoreCreateBinary();
-    ESP_ERROR_CHECK(esp_lcd_dpi_panel_get_frame_buffer(panel, BSP_LCD_FBS, (void **)&s_fb[0], (void **)&s_fb[1]));
-    const esp_lcd_dpi_panel_event_callbacks_t cbs = { .on_frame_buf_complete = on_refreshed };
-    ESP_ERROR_CHECK(esp_lcd_dpi_panel_register_event_callbacks(panel, &cbs, NULL));
+    attach(panel);
     size_t size = UI_W * STRIP_LINES * 2;
     void *buf = heap_caps_aligned_alloc(64, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!buf) {

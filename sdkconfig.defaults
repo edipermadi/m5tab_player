@@ -21,6 +21,8 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MEMTEST=n
 
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y
+# slower while the screen is dark (plat_tab5.c)
+CONFIG_PM_ENABLE=y
 
 # The Tab5's USB-C port is the P4's USB Serial/JTAG (UART0 is not wired to it)
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

@@ -19,6 +19,8 @@ static i2s_chan_handle_t s_tx = NULL;
 static bool s_codec_ok = false;
 static SemaphoreHandle_t s_owner = NULL;   /* one audio producer at a time (the MP3 player) */
 static uint32_t s_rate = 0;
+static int s_volume = 70;
+static bool s_asleep = false;
 
 /* Both codecs run as I2S slaves with MCLK = 256 fs, so the rate set is the same. */
 static bool rate_supported(uint32_t r)
@@ -34,9 +36,35 @@ static bool rate_supported(uint32_t r)
 
 void bsp_audio_set_volume(int percent)
 {
+    s_volume = percent < 0 ? 0 : (percent > 100 ? 100 : percent);
     if (s_codec_ok) {
-        bsp_codec_set_volume(percent < 0 ? 0 : (percent > 100 ? 100 : percent));
+        bsp_codec_set_volume(s_volume);
     }
+}
+
+void bsp_audio_sleep(void)
+{
+    if (!s_tx || !s_codec_ok || s_asleep) {
+        return;
+    }
+    bsp_codec_power_down();
+    i2s_channel_disable(s_tx);
+    s_asleep = true;
+}
+
+esp_err_t bsp_audio_wake(void)
+{
+    if (!s_asleep) {
+        return ESP_OK;
+    }
+    /* as in bsp_audio_init: MCLK first, then the codec */
+    ESP_RETURN_ON_ERROR(i2s_channel_enable(s_tx), TAG, "I2S");
+    s_asleep = false;
+    vTaskDelay(pdMS_TO_TICKS(10));
+    esp_err_t err = bsp_codec_open(NULL, s_rate);
+    bsp_codec_set_volume(s_volume);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return err;
 }
 
 /* ------------------------------------------------------------------- I2S */
@@ -118,9 +146,14 @@ esp_err_t bsp_audio_set_sample_rate(uint32_t sample_rate)
     ESP_RETURN_ON_FALSE(rate_supported(sample_rate), ESP_ERR_NOT_SUPPORTED, TAG,
                         "unsupported sample rate %lu", (unsigned long)sample_rate);
 
-    bsp_codec_mute(true);                         /* DAC soft-mute during the switch */
     i2s_std_clk_config_t clk = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate);
     clk.mclk_multiple = AUDIO_MCLK_MULT;
+    if (s_asleep) {                               /* I2S is stopped, the codec set up on waking */
+        ESP_RETURN_ON_ERROR(i2s_channel_reconfig_std_clock(s_tx, &clk), TAG, "I2S clock");
+        s_rate = sample_rate;
+        return ESP_OK;
+    }
+    bsp_codec_mute(true);                         /* DAC soft-mute during the switch */
     esp_err_t err = i2s_channel_disable(s_tx);
     if (err == ESP_OK) {
         err = i2s_channel_reconfig_std_clock(s_tx, &clk);

@@ -13,6 +13,7 @@ extern "C" {
 esp_err_t bsp_codec_open(i2c_master_bus_handle_t bus, uint32_t sample_rate);
 esp_err_t bsp_codec_set_rate(uint32_t sample_rate);
 void bsp_codec_mute(bool mute);
+void bsp_codec_power_down(void);            /* bsp_codec_open() brings it back */
 void bsp_codec_set_volume(int percent);     /* 0..100, 0 = mute */
 
 #ifdef __cplusplus

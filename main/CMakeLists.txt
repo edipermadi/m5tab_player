@@ -9,6 +9,6 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES
         esp_lcd esp_driver_i2c esp_driver_i2s esp_driver_ledc esp_driver_gpio esp_driver_sdmmc
-        esp_driver_usb_serial_jtag sdmmc fatfs vfs nvs_flash esp_timer esp_psram esp_hw_support
+        esp_driver_usb_serial_jtag sdmmc fatfs vfs nvs_flash esp_timer esp_pm esp_psram esp_hw_support
         esp_ringbuf esp_rom pthread minimp3 opusfile lvgl__lvgl espressif__usb_host_uac espressif__usb_host_hid espressif__usb
 )

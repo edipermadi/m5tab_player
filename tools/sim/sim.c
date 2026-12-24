@@ -71,13 +71,15 @@ void audio_out_write(const int16_t *p, int n)
     SDL_QueueAudio(s_dev, out, n * 4);
 }
 void audio_out_volume(int v) { s_vol = v; }
+void audio_out_sleep(void) {}
 bool audio_out_usb(void) { return getenv("SIM_USB") != NULL; }
 int plat_volume_keys(void) { return 0; }
 int plat_play_key(void) { return 0; }
 int plat_track_keys(void) { return 0; }
 void plat_brightness(int p) { s_bright = p; }
 void plat_power_off(void) { printf("power off\n"); exit(0); }
-int plat_battery(bool *c) { *c = true; return 87; }
+int plat_battery(bool *c) { *c = !plat_on_battery(); return 87; }
+bool plat_on_battery(void) { return getenv("SIM_UNPLUGGED") != NULL; }
 bool plat_settings_load(void *b, size_t n)
 {
     FILE *f = fopen(s_settings, "rb");

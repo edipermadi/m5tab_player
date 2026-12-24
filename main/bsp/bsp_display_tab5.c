@@ -39,6 +39,9 @@ typedef struct {
 
 static bsp_panel_kind_t s_panel_kind = BSP_PANEL_UNKNOWN;
 static esp_lcd_panel_handle_t s_panel = NULL;
+static esp_lcd_dsi_bus_handle_t s_dsi_bus = NULL;
+static esp_lcd_panel_io_handle_t s_io = NULL;
+static esp_ldo_channel_handle_t s_ldo = NULL;       /* MIPI D-PHY supply */
 
 bsp_panel_kind_t bsp_display_panel_kind(void) { return s_panel_kind; }
 
@@ -154,21 +157,26 @@ esp_err_t bsp_display_new(esp_lcd_panel_handle_t *ret_panel)
         return ESP_OK;
     }
 
-    /* 0. Expander power-up (LCD/touch out of reset), then identify the panel */
-    s_panel_kind = probe_by_touch();
-    bool guessed = s_panel_kind == BSP_PANEL_UNKNOWN;
+    /* 0. Expander power-up (LCD/touch out of reset), then identify the panel
+     * (already known when coming back from bsp_display_off) */
+    bool guessed = false;
+    if (s_panel_kind == BSP_PANEL_UNKNOWN) {
+        s_panel_kind = probe_by_touch();
+        guessed = s_panel_kind == BSP_PANEL_UNKNOWN;
+    }
     if (guessed) {
         ESP_LOGW(TAG, "no touch controller answered; checking for an ILI9881C over DSI");
         s_panel_kind = BSP_PANEL_ILI9881C;
     }
 
     /* 1. Power the MIPI D-PHY */
-    static esp_ldo_channel_handle_t ldo = NULL;
     esp_ldo_channel_config_t ldo_cfg = {
         .chan_id = BSP_MIPI_DPHY_LDO_CHAN,
         .voltage_mv = BSP_MIPI_DPHY_LDO_MV,
     };
-    ESP_RETURN_ON_ERROR(esp_ldo_acquire_channel(&ldo_cfg, &ldo), TAG, "LDO acquire failed");
+    if (!s_ldo) {
+        ESP_RETURN_ON_ERROR(esp_ldo_acquire_channel(&ldo_cfg, &s_ldo), TAG, "LDO acquire failed");
+    }
 
     /* 2. DSI bus + DBI command interface (lane rate depends on the panel) */
     esp_lcd_dsi_bus_handle_t dsi_bus = NULL;
@@ -267,8 +275,30 @@ esp_err_t bsp_display_new(esp_lcd_panel_handle_t *ret_panel)
     esp_lcd_panel_io_tx_param(io, LCD_CMD_DISPON, NULL, 0);
 
     s_panel = panel;
+    s_dsi_bus = dsi_bus;
+    s_io = io;
     *ret_panel = panel;
     return ESP_OK;
+}
+
+bool bsp_display_can_switch_off(void) { return s_panel_kind == BSP_PANEL_ILI9881C; }
+
+void bsp_display_off(void)
+{
+    if (!s_panel || !bsp_display_can_switch_off()) {
+        return;
+    }
+    esp_lcd_panel_io_tx_param(s_io, LCD_CMD_DISPOFF, NULL, 0);
+    esp_lcd_panel_io_tx_param(s_io, LCD_CMD_SLPIN, NULL, 0);
+    vTaskDelay(pdMS_TO_TICKS(120));     /* it still needs the video while going to sleep */
+    esp_lcd_panel_del(s_panel);         /* frees the frame buffers */
+    esp_lcd_panel_io_del(s_io);
+    esp_lcd_del_dsi_bus(s_dsi_bus);
+    esp_ldo_release_channel(s_ldo);
+    s_panel = NULL;
+    s_io = NULL;
+    s_dsi_bus = NULL;
+    s_ldo = NULL;
 }
 
 #endif /* BSP_BOARD_M5STACK_TAB5 */
